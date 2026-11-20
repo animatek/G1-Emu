@@ -2429,6 +2429,8 @@ namespace g1gui
 	namespace
 	{
 		constexpr std::array<int, 4> g_slotKeys = {'A', 'B', 'C', 'D'};
+		// The computer's arrows are the navigator's keys, in m_nav's order: up, left, right, down.
+		const std::array<int, 4> g_navKeys = {juce::KeyPress::upKey, juce::KeyPress::leftKey, juce::KeyPress::rightKey, juce::KeyPress::downKey};
 	}
 
 	bool Panel::keyPressed(const juce::KeyPress& _key)
@@ -2438,7 +2440,10 @@ namespace g1gui
 			cancelLearn();
 			return true;
 		}
-		// A-D are the slot buttons, with or without Shift: taken here so the host does not act on them.
+		// A-D are the slot buttons and the arrows the navigator, with or without Shift: taken here
+		// so the host does not act on them.
+		if(std::find(g_navKeys.begin(), g_navKeys.end(), _key.getKeyCode()) != g_navKeys.end())
+			return true;
 		const int code = juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(_key.getKeyCode()));
 		return std::find(g_slotKeys.begin(), g_slotKeys.end(), code) != g_slotKeys.end();
 	}
@@ -2477,8 +2482,8 @@ namespace g1gui
 		}
 	}
 
-	// Shift and A-D on the computer's keyboard hold the panel's Shift and slot buttons, as many at
-	// once as are pressed. Shift is read from the system, not from key events, so it also works
+	// Shift, A-D and the arrows on the computer's keyboard hold the panel's Shift, slot and
+	// navigator buttons, as many at once as are pressed (an arrow held repeats, as with the mouse). Shift is read from the system, not from key events, so it also works
 	// while the mouse is over the panel without the focus (a plugin window in a DAW); once down it
 	// stays down until released wherever the mouse goes. Called on every key change and by the timer,
 	// which catches what happens while the panel does not get the events.
@@ -2492,6 +2497,8 @@ namespace g1gui
 		m_shift->setKeyHeld(m_shiftKey);
 		for(size_t i = 0; i < 4; ++i)
 			m_slotButtons[i]->setKeyHeld(focused && juce::KeyPress::isKeyCurrentlyDown(g_slotKeys[i]));
+		for(size_t i = 0; i < 4; ++i)
+			m_nav[i]->setKeyHeld(focused && juce::KeyPress::isKeyCurrentlyDown(g_navKeys[i]));
 	}
 
 	void Panel::timerCallback()

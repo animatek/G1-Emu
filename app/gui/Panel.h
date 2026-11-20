@@ -117,7 +117,7 @@ namespace g1gui
 
 	// A panel button: while pressed, its matrix bit is 1. Without a known bit it is drawn
 	// greyed out and does nothing. A mouse presses one button at a time, so a button can also be
-	// held without it: from the computer's keyboard (Shift, A-D), or latched with a right click
+	// held without it: from the computer's keyboard (Shift, A-D, the arrows), or latched with a right click
 	// (another right click lets it go). A held button is drawn down and lit. Its bounds are the
 	// whole sprite, shadow included; only the button itself takes the mouse.
 	class PanelButton : public juce::Button, private juce::Timer
@@ -152,7 +152,7 @@ namespace g1gui
 		void repeat();	// a navigator key held with the mouse: let go and pressed again in turns
 		void setBit(bool _down);
 		bool held() const { return m_keyHeld || m_latched; }
-		bool repeating() const { return m_autoRepeat && m_down && isDown(); }
+		bool repeating() const { return m_autoRepeat && m_down && (isDown() || m_keyHeld); }
 		bool timerNeeded() const { return repeating() || held(); }
 		g1::Microcontroller& m_mc;
 		MatrixBit m_bit;
