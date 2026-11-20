@@ -44,6 +44,9 @@ namespace g1gui
 
 		const juce::Colour g_face(Panel::FaceColour), g_textLight(0xffe8e8f0);
 		constexpr int g_extrasHeight = 60;	// what the extras drawer adds below the panel
+		// A panel function's gesture: each button down or up this long before the next, for the
+		// OS's scan of the panel (some 185 a second) to see it.
+		constexpr int g_gestureStepMs = 80;
 		constexpr float g_sectionsTop = 94.0f;	// the background's purple sections begin this far down
 
 		// A rectangle in the background's pixels, in the panel's.
@@ -1468,6 +1471,26 @@ namespace g1gui
 		m_drawer.addAndMakeVisible(m_tipsToggle);
 		updateRandomExcluded();
 
+		// G1-Mods' panel functions: shown only with an OS that has them (timerCallback).
+		m_pfRandom.setTooltip("Random of the active slot, as NME's Mutator (key R; on the panel: Shift + Up)");
+		m_pfRandom.onClick = [this] { panelFunction(0, -1); };
+		m_pfUndo.setTooltip("Undo the last random (key Z; on the panel: Shift + Down)");
+		m_pfUndo.onClick = [this] { panelFunction(3, -1); };
+		for(int i = 0; i < 4; ++i)
+		{
+			auto& b = m_pfVars[static_cast<size_t>(i)];
+			const juce::String letter = juce::String::charToString(static_cast<juce::juce_wchar>('A' + i));
+			b.setButtonText(letter);
+			b.setTooltip("Variation " + letter + ": click to recall it (key " + juce::String(i + 1) + "), Ctrl + click to store it (Ctrl + " +
+				juce::String(i + 1) + "; on the panel: Shift + Right or Left, then " + letter + ")");
+			b.onClick = [this, i] { panelFunction(juce::ModifierKeys::getCurrentModifiers().isCommandDown() ? 1 : 2, i); };
+		}
+		for(auto* b : std::initializer_list<juce::Component*>{&m_pfRandom, &m_pfUndo, &m_pfVars[0], &m_pfVars[1], &m_pfVars[2], &m_pfVars[3]})
+		{
+			b->setWantsKeyboardFocus(false);
+			m_drawer.addChildComponent(*b);
+		}
+
 		m_followToggle.setTooltip("Show each knob where the patch's value puts it, instead of where it was last turned");
 		m_followToggle.setColour(juce::ToggleButton::textColourId, g_textLight);
 		m_followToggle.setToggleState(m_host.knobFollowsPatch(), juce::dontSendNotification);
@@ -1747,6 +1770,17 @@ namespace g1gui
 		m_restart.setBounds(right - 28, 15, 28, 28);
 		m_about.setBounds((m_host.canRestart() ? m_restart.getX() - 10 : right) - 80, 15, 80, 28);
 		m_tipsToggle.setBounds(m_followToggle.getRight() + 10, 15, 120, 28);
+		{
+			int x = m_tipsToggle.getRight() + 20;
+			m_pfRandom.setBounds(x, 15, 76, 28);
+			m_pfUndo.setBounds(x += 82, 15, 60, 28);
+			x += 72;
+			for(auto& b : m_pfVars)
+			{
+				b.setBounds(x, 15, 30, 28);
+				x += 34;
+			}
+		}
 		if(m_synthView.isVisible())
 			m_synthView.setBounds(settingsFrame());
 		if(m_presetsView.isVisible())
@@ -2440,6 +2474,22 @@ namespace g1gui
 			cancelLearn();
 			return true;
 		}
+		// The panel functions: R a random, Z its undo, 1-4 a variation recalled, Ctrl + 1-4 stored.
+		if(m_panelFunctions && !_key.getModifiers().isShiftDown() && !_key.getModifiers().isAltDown())
+		{
+			const int k = juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(_key.getKeyCode()));
+			const bool command = _key.getModifiers().isCommandDown();
+			if(!command && (k == 'R' || k == 'Z'))
+			{
+				panelFunction(k == 'R' ? 0 : 3, -1);
+				return true;
+			}
+			if(k >= '1' && k <= '4')
+			{
+				panelFunction(command ? 1 : 2, k - '1');
+				return true;
+			}
+		}
 		// A-D are the slot buttons and the arrows the navigator, with or without Shift: taken here
 		// so the host does not act on them.
 		if(std::find(g_navKeys.begin(), g_navKeys.end(), _key.getKeyCode()) != g_navKeys.end())
@@ -2524,6 +2574,61 @@ namespace g1gui
 		}
 		updateLearn();
 		updateStatus();
+		if(--m_panelCheckIn <= 0)
+		{
+			m_panelCheckIn = 60;	// every two seconds: a restart may bring another OS
+			showPanelFunctions(g1::hasPanelFunctions(m_mc));
+		}
+	}
+
+	void Panel::showPanelFunctions(const bool _on)
+	{
+		if(_on == m_panelFunctions)
+			return;
+		m_panelFunctions = _on;
+		m_pfRandom.setVisible(_on);
+		m_pfUndo.setVisible(_on);
+		for(auto& b : m_pfVars)
+			b.setVisible(_on);
+	}
+
+	void Panel::panelFunction(const size_t _nav, const int _slot)
+	{
+		if(!m_gesture.empty())
+			return;		// one at a time
+		updateMode();
+		if(m_mode != Mode::Patch || m_shift->isPressed())
+		{
+			m_tip.flash(m_shift->isPressed() ? "Let Shift go first" : "On the patch screen only");
+			return;
+		}
+		static constexpr std::array<MatrixBit, 4> nav = {MatrixBit{1, 4}, MatrixBit{1, 5}, MatrixBit{1, 7}, MatrixBit{1, 6}};	// up, left, right, down
+		static constexpr std::array<MatrixBit, 4> slots = {MatrixBit{0, 2}, MatrixBit{0, 3}, MatrixBit{0, 4}, MatrixBit{0, 5}};
+		const MatrixBit shift{2, 7};
+		m_gesture = {{shift, true}, {nav[_nav], true}, {nav[_nav], false}, {shift, false}};
+		if(_slot >= 0)
+		{
+			m_gesture.push_back({slots[static_cast<size_t>(_slot)], true});
+			m_gesture.push_back({slots[static_cast<size_t>(_slot)], false});
+		}
+		m_gestureAt = 0;
+		stepGesture();
+	}
+
+	void Panel::stepGesture()
+	{
+		if(m_gestureAt >= m_gesture.size())
+		{
+			m_gesture.clear();
+			return;
+		}
+		const auto [bit, down] = m_gesture[m_gestureAt++];
+		m_mc.setButton(static_cast<uint32_t>(bit.row), static_cast<uint32_t>(bit.bit), down);
+		juce::Timer::callAfterDelay(g_gestureStepMs, [panel = juce::Component::SafePointer<Panel>(this)]
+		{
+			if(panel != nullptr)
+				panel->stepGesture();
+		});
 	}
 
 	// With Octave Shift Off, OCT SHIFT, its keys and its LEDs are greyed out and the keys do

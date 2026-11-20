@@ -28,4 +28,24 @@ namespace g1
 		const int minor = osVersionMinor(_mc);
 		return minor >= 0 && minor != 3;
 	}
+
+	// G1-Mods' panel functions (its system/panel: Shift + the navigator keys on the patch screen
+	// for a random, its undo and four variations a slot): an OS that says it is modified and has
+	// their text in the RAM its package runs from. Scans 56 KB: not for every frame.
+	inline bool hasPanelFunctions(Microcontroller& _mc)
+	{
+		if(!osModified(_mc))
+			return false;
+		static constexpr char text[] = "Recall var: A-D";
+		constexpr uint32_t from = 0x1c6000, to = 0x1d4000, n = sizeof(text) - 1;
+		for(uint32_t a = from; a + n <= to; ++a)
+		{
+			uint32_t i = 0;
+			while(i < n && _mc.read8(a + i) == static_cast<uint8_t>(text[i]))
+				++i;
+			if(i == n)
+				return true;
+		}
+		return false;
+	}
 }

@@ -431,6 +431,13 @@ namespace g1gui
 		void showSynthSettings(bool _show);	// the Synth Settings page, or the main one
 		void showPresets(bool _show);		// the Presets page, or the main one
 		int activeSlot();					// 0-3, the active slot, read from the OS
+		// G1-Mods' panel functions (g1::hasPanelFunctions), one key or click each: the window
+		// presses for it Shift + a navigator key (m_nav's index) and then the slot (-1: none), as
+		// one would on the panel. Only on the patch screen, where they work: in Edit mode Shift +
+		// the navigator walks the modules.
+		void panelFunction(size_t _nav, int _slot);
+		void stepGesture();					// the gesture's next button, one every g_gestureStepMs
+		void showPanelFunctions(bool _on);
 
 		juce::SharedResourcePointer<Skin> m_skin;	// keeps the images while a panel is open
 		PanelHost& m_host;
@@ -520,6 +527,13 @@ namespace g1gui
 		double m_slideStart = -1.0;
 		std::optional<juce::VBlankAttachment> m_slide;	// while it slides
 		DoubleClickButton m_random{"Random"};
+		// The panel functions, in the extras when the OS has them (R, Z, 1-4 and Ctrl + 1-4 too)
+		bool m_panelFunctions = false;
+		int m_panelCheckIn = 0;				// timer ticks to the next look for them
+		juce::TextButton m_pfRandom{"Random"}, m_pfUndo{"Undo"};
+		std::array<juce::TextButton, 4> m_pfVars;
+		std::vector<std::pair<MatrixBit, bool>> m_gesture;	// buttons down or up, in turn
+		size_t m_gestureAt = 0;
 		juce::ToggleButton m_tipsToggle{"Tooltips"};
 		juce::ToggleButton m_displaysToggle{"Parameter Displays"};
 		juce::ToggleButton m_followToggle{"Knob Follows Patch"};
