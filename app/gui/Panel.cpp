@@ -1472,9 +1472,9 @@ namespace g1gui
 		updateRandomExcluded();
 
 		// G1-Mods' panel functions: shown only with an OS that has them (timerCallback).
-		m_pfRandom.setTooltip("Random of the active slot, as NME's Mutator (key R; on the panel: Shift + Assign, or Assign + Up)");
+		m_pfRandom.setTooltip("The active slot's next random, a mutation as NME's Mutator: Random N is always the same of the same patch (key R; on the panel: Assign + Up; Shift + Assign jumps to any)");
 		m_pfRandom.onClick = [this] { panelFunction(0, -1); };
-		m_pfUndo.setTooltip("Undo the last random (key Z; on the panel: Assign + Down)");
+		m_pfUndo.setTooltip("The random before; Random 0 is the patch as it was (key Z; on the panel: Assign + Down)");
 		m_pfUndo.onClick = [this] { panelFunction(3, -1); };
 		for(int i = 0; i < 4; ++i)
 		{
@@ -1773,8 +1773,8 @@ namespace g1gui
 		{
 			int x = m_tipsToggle.getRight() + 20;
 			m_pfRandom.setBounds(x, 15, 76, 28);
-			m_pfUndo.setBounds(x += 82, 15, 60, 28);
-			x += 72;
+			m_pfUndo.setBounds(x += 82, 15, 76, 28);
+			x += 88;
 			for(auto& b : m_pfVars)
 			{
 				b.setBounds(x, 15, 30, 28);

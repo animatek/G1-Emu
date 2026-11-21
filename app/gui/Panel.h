@@ -530,7 +530,7 @@ namespace g1gui
 		// The panel functions, in the extras when the OS has them (R, Z, 1-4 and Ctrl + 1-4 too)
 		bool m_panelFunctions = false;
 		int m_panelCheckIn = 0;				// timer ticks to the next look for them
-		juce::TextButton m_pfRandom{"Random"}, m_pfUndo{"Undo"};
+		juce::TextButton m_pfRandom{"Random +"}, m_pfUndo{"Random -"};
 		std::array<juce::TextButton, 4> m_pfVars;
 		std::vector<std::pair<MatrixBit, bool>> m_gesture;	// buttons down or up, in turn
 		size_t m_gestureAt = 0;
