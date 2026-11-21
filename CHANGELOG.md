@@ -5,6 +5,10 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-11-21
+
+- [Plugin] Claude: **G1-Mods' panel variations live in the project** (Javier). Their OS keeps the variations and the undo (Shift + the navigator on the patch screen) in RAM at `$1D4000`, lost when the G1 stops; the plugin now saves the blocks in use (`<PanelVariations>`, `app/panelvariations.h`) and writes them back once a reopened project's G1 has been up 10 s, only into an OS that has the panel functions (`hasPanelFunctions`); with another OS they go back into the project untouched. Read again every 2 s: a store, random or undo marks the project changed. Checked: `g1vst3check plugin.vst3 --variations` (new) with `G1_OS` on G1-Mods' `+panel` image: written into RAM and saved again the same; with Clavia's OS not written and kept; `--settings` passes.
+
 ## 2026-11-16
 
 - [Plugin] Claude: **the Windows build is whole again after the audio workgroup's port**: `hostaudioworkgroup.h` included `juce_events` ahead of the Processor's own JUCE headers, and MSVC then failed in `juce_PushNotifications.h` (Windows' `small` macro) in every plugin target. The class is now plain C++ with a `poll()` the Processor's 20 Hz timer calls once a second, and the header carries no JUCE. Checked: Release build and the runner, slot keeper and VST3 tests on Linux; Windows and macOS by CI.

@@ -265,6 +265,7 @@ namespace g1plugin
 		void octavesToAndFromHost(g1::Microcontroller& _mc, std::vector<std::pair<size_t, int>>& _edits);
 		void tellHostOctaves(const std::vector<std::pair<size_t, int>>& _edits);
 		void restoreStep();			// m_lifecycle held
+		bool variationsStep(g1::Microcontroller& _mc, juce::uint32 _now);	// m_lifecycle held; true: the project changed
 		void writePendingSettings();	// m_lifecycle held
 		void tellHost(const std::vector<std::pair<size_t, float>>& _edits);
 		void startFromStandalone(g1app::Engine& _engine);
@@ -373,6 +374,11 @@ namespace g1plugin
 		uint32_t m_lastFlashWrites = 0, m_lastKeeperRevision = 0;
 		uint32_t m_engineCreatedAt = 0;
 		static constexpr uint32_t QuietStartMs = 10000;				// a new instance's G1 that has not run yet (settingsOnlyState)
+		// G1-Mods' panel variations (app/panelvariations.h): the project's, written into RAM once its G1
+		// is up and its OS has them; and what was last read, so a store or a random marks the project changed.
+		std::optional<std::vector<uint8_t>> m_pendingVariations;
+		std::vector<uint8_t> m_variationsSeen;
+		juce::uint32 m_variationsPolledAt = 0;
 		bool m_engineFresh = false;				// created and not started yet: replay the programs
 		std::atomic<int> m_hostProgram{-1};		// set by the host's program parameter, sent by processBlock
 		// The host's transport as MIDI clock for the G1 (issue #20); audio thread only.

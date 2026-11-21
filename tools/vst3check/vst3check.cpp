@@ -676,9 +676,9 @@ namespace
 	}
 
 	// The synth settings section in a plugin state (<SynthSettings>, gzip + base64), and back.
-	std::vector<uint8_t> settingsSection(const juce::XmlElement& _plugin)
+	std::vector<uint8_t> settingsSection(const juce::XmlElement& _plugin, const char* _name = "SynthSettings")
 	{
-		const auto* x = _plugin.getChildByName("SynthSettings");
+		const auto* x = _plugin.getChildByName(_name);
 		juce::MemoryBlock packed;
 		if(!x || !packed.fromBase64Encoding(x->getAllSubText()))
 			return {};
@@ -692,16 +692,16 @@ namespace
 		return {d, d + plain.getSize()};
 	}
 
-	void setSettingsSection(juce::XmlElement& _plugin, const std::vector<uint8_t>& _section)
+	void setSettingsSection(juce::XmlElement& _plugin, const std::vector<uint8_t>& _section, const char* _name = "SynthSettings")
 	{
 		juce::MemoryOutputStream packed;
 		{
 			juce::GZIPCompressorOutputStream zip(packed, 9);
 			zip.write(_section.data(), _section.size());
 		}
-		auto* x = _plugin.getChildByName("SynthSettings");
+		auto* x = _plugin.getChildByName(_name);
 		if(!x)
-			x = _plugin.createNewChildElement("SynthSettings");
+			x = _plugin.createNewChildElement(_name);
 		x->deleteAllTextElements();
 		x->addTextElement(packed.getMemoryBlock().toBase64Encoding());
 	}
@@ -872,6 +872,54 @@ namespace
 		if(back != changed)
 		{
 			std::printf("FAIL: the project's synth settings do not come back\n");
+			return 1;
+		}
+		return 0;
+	}
+
+	// G1-Mods' panel variations (--variations): a project's go back into the G1's RAM ($1D4000) once
+	// it is up, and are saved again from there. Needs G1_OS on an OS with the panel functions (G1-Mods'
+	// `+panel`) and HOME on a scratch directory: the log there says they were written back.
+	int checkVariations(juce::AudioPluginFormatManager& _formats, const juce::String& _path)
+	{
+		Voice f;
+		f.plugin = load(_formats, _path);
+		drone(*f.plugin, 4.0);
+		juce::MemoryBlock project;
+		f.plugin->getStateInformation(project);
+		f.plugin.reset();
+		auto xml = pluginXml(project);
+		if(!xml)
+		{
+			std::printf("FAIL: no state in the project\n");
+			return 1;
+		}
+		std::printf("a new instance saves %s panel variations\n", settingsSection(*xml, "PanelVariations").empty() ? "no" : "SOME");
+		// Slot B's variation C (block 1 * 5 + 2) and slot D's undo (3 * 5 + 4): "G1MV", one entry of 3
+		// parameters, the morph.
+		const std::vector<uint8_t> blocks = {
+			7, 0, 17, 'G', '1', 'M', 'V', 0, 7, 10, 20, 30, 40, 0, 1, 5, 3, 64, 65, 66,
+			19, 0, 10, 'G', '1', 'M', 'V', 0, 0, 1, 2, 3, 4};
+		setSettingsSection(*xml, blocks, "PanelVariations");
+		const auto log = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(".local/share/Animatek/G1-Emu/g1-emu.log");
+		const auto logBefore = log.loadFileAsString().length();
+		Voice g;
+		g.plugin = load(_formats, _path);
+		const auto edited = withPluginXml(project, *xml);
+		g.plugin->setStateInformation(edited.getData(), static_cast<int>(edited.getSize()));
+		drone(*g.plugin, 8.0);
+		juce::MessageManager::getInstance()->runDispatchLoopUntil(14000);	// written once the G1 has been up 10 s (wall clock)
+		juce::MemoryBlock again;
+		g.plugin->getStateInformation(again);
+		g.plugin.reset();
+		const auto reopened = pluginXml(again);
+		const auto back = reopened ? settingsSection(*reopened, "PanelVariations") : std::vector<uint8_t>{};
+		const bool written = log.loadFileAsString().substring(logBefore).contains("panel variations: the project's written back");
+		std::printf("the project's two variations, reopened: %s into the G1's RAM, saved again %s\n",
+			written ? "written" : "NOT written", back == blocks ? "the same" : "DIFFERENT");
+		if(!written || back != blocks)
+		{
+			std::printf("FAIL: the panel variations do not come back\n");
 			return 1;
 		}
 		return 0;
@@ -1392,6 +1440,12 @@ int main(int _argc, char** _argv)
 	if(_argc > 2 && juce::String(_argv[2]) == "--gain")
 	{
 		failed = checkGain(formats, path);
+		std::printf("%s\n", failed ? "FAILED" : "all good");
+		return failed;
+	}
+	if(_argc > 2 && juce::String(_argv[2]) == "--variations")
+	{
+		failed = checkVariations(formats, path);
 		std::printf("%s\n", failed ? "FAILED" : "all good");
 		return failed;
 	}

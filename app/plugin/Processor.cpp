@@ -7,6 +7,8 @@
 #include "romfinder.h"
 #include "osimage.h"
 #include "g1Lib/g1format.h"
+#include "g1Lib/g1osversion.h"
+#include "panelvariations.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -572,6 +574,8 @@ namespace g1plugin
 		m_openChannels = 0;
 		m_presets.reset();
 		m_unstarted = false;
+		m_pendingVariations.reset();
+		m_variationsSeen.clear();
 		if(_state)
 			applyState(*engine, *_state);
 		else
@@ -923,13 +927,15 @@ namespace g1plugin
 	juce::MemoryBlock Processor::snapshotState()
 	{
 		knobsFromHost();	// what the host turned while no audio ran (CLAP's flush) goes in too
-		std::vector<uint8_t> flash, knobs(256);
+		std::vector<uint8_t> flash, knobs(256), variations;
 		juce::String qspi;
 		{
 			std::unique_lock<std::mutex> engineLock;
 			if(m_runner)
 				engineLock = m_runner->lockEngine();
 			flash = m_engine->userState();
+			// The project's own while they are still to be written back.
+			variations = m_pendingVariations ? *m_pendingVariations : g1app::panelvariations::read(m_engine->mc());
 			for(size_t i = 0; i < knobs.size(); ++i)
 				knobs[i] = m_engine->mc().adc(static_cast<uint8_t>(i));
 			if(m_engine->mc().dspCount() == g1::g_microDsps)
@@ -940,6 +946,8 @@ namespace g1plugin
 			xml.setAttribute("qspi", qspi);
 		xml.createNewChildElement("Flash")->addTextElement(packBytes(flash));
 		xml.createNewChildElement("Knobs")->addTextElement(packBytes(knobs));
+		if(!variations.empty())
+			xml.createNewChildElement("PanelVariations")->addTextElement(packBytes(variations));
 		// What each slot holds, which the flash does not (issue #25): as the keeper last read it.
 		if(m_keeper)
 			xml.createNewChildElement("Slots")->addTextElement(packBytes(g1app::SlotKeeper::pack(m_keeper->slots())));
@@ -1023,6 +1031,11 @@ namespace g1plugin
 		if(const auto* settingsXml = xml->getChildByName("SynthSettings"); settingsXml
 			&& unpackBytes(settingsXml->getAllSubText(), settingsBytes) && g1app::SynthSettings::decode(settingsBytes, settings))
 			m_pendingSettings = settings;
+		// G1-Mods' panel variations: into RAM once the G1 is up (timerCallback); the OS clears nothing there.
+		std::vector<uint8_t> variations;
+		if(const auto* variationsXml = xml->getChildByName("PanelVariations"); variationsXml
+			&& unpackBytes(variationsXml->getAllSubText(), variations) && !variations.empty())
+			m_pendingVariations = std::move(variations);
 		if(m_keeper && (xml->getChildByName("Slots") || m_pendingSettings))
 		{
 			m_restoring = true;
@@ -1268,6 +1281,7 @@ namespace g1plugin
 					renamed = m_knobParams[k]->setInfo(map.read(k)) || renamed;
 				const auto now = juce::Time::getMillisecondCounter();
 				restoreStep();
+				changed = variationsStep(mc, now) || changed;
 				// Now and then, but not while the slots go back in: the OS tells no one of a change on
 				// the panel's System menu, of the synth settings or of the active slot's patch settings
 				// (voices, bend range...).
@@ -1334,6 +1348,39 @@ namespace g1plugin
 		tellHostOctaves(octaveEdits);
 		if(renamed)
 			updateHostDisplay(ChangeDetails().withParameterInfoChanged(true));
+	}
+
+	// G1-Mods' panel variations (app/panelvariations.h). The project's go into RAM once the G1 has been
+	// up a while and the slots are back, and only if its OS has the panel functions (with another OS
+	// they stay pending and go back into the project as they came). Then, every PollMs, what is there
+	// is read: a variation stored, a random or an undo marks the project changed, as no parameter
+	// moves with them.
+	bool Processor::variationsStep(g1::Microcontroller& _mc, const juce::uint32 _now)
+	{
+		if(m_restoring || _now - m_engineCreatedAt < QuietStartMs || _now - m_variationsPolledAt < PollMs)
+			return false;
+		m_variationsPolledAt = _now;
+		if(m_pendingVariations)
+		{
+			if(!g1::hasPanelFunctions(_mc))
+				return false;
+			bool written;
+			{
+				std::unique_lock<std::mutex> engineLock;
+				if(m_runner)
+					engineLock = m_runner->lockEngine();
+				written = g1app::panelvariations::write(_mc, *m_pendingVariations);
+			}
+			g1app::logEvent(written ? "panel variations: the project's written back" : "panel variations: the project's are unreadable, dropped");
+			m_pendingVariations.reset();
+			m_variationsSeen = g1app::panelvariations::read(_mc);	// the project's own: nothing changed
+			return false;
+		}
+		auto now = g1app::panelvariations::read(_mc);
+		if(now == m_variationsSeen)
+			return false;
+		m_variationsSeen = std::move(now);
+		return true;
 	}
 
 	// A project's state going back in, a step further: the synth settings written once the slots are
