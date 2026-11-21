@@ -39,6 +39,17 @@ namespace g1
 	Microcontroller::Microcontroller(const std::vector<uint8_t>& _rom, const uint32_t _dspCount, const bool _threaded) : m_mem(g_memSize, 0), m_dspCount(_dspCount > g_regularDsps ? g_expandedDsps : _dspCount > g_microDsps ? g_regularDsps : g_microDsps), m_sci(getQSM(), static_cast<float>(g_sciRate))
 	{
 		std::copy_n(_rom.begin(), std::min<size_t>(_rom.size(), g_romSize), m_mem.begin());
+		// G1_RAMNOISE=seed: the RAM starts full of noise, as a real G1's does at power-on, not cleared;
+		// for finding code that reads RAM it never wrote (G1-Mods: a hang at power-on, 2026-11-21).
+		if(const char* noise = std::getenv("G1_RAMNOISE"))
+		{
+			uint32_t x = static_cast<uint32_t>(std::strtoul(noise, nullptr, 0)) | 1;
+			for(uint32_t a = g_ramAddress; a < g_memSize; ++a)
+			{
+				x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+				m_mem[a] = static_cast<uint8_t>(x >> 24);
+			}
+		}
 		for(uint32_t i = 0; i < m_dspCount; ++i)
 			m_dsps[i] = std::make_unique<Dsp>(m_hostPorts[i], i);
 		// Audio chain through the ESSIs: DSP0 -> DSP1 -> ... -> the last -> codec. Each DSP copies what

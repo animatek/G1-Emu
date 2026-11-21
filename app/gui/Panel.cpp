@@ -1472,9 +1472,9 @@ namespace g1gui
 		updateRandomExcluded();
 
 		// G1-Mods' panel functions: shown only with an OS that has them (timerCallback).
-		m_pfRandom.setTooltip("Random of the active slot, as NME's Mutator (key R; on the panel: Shift + Up)");
+		m_pfRandom.setTooltip("Random of the active slot, as NME's Mutator (key R; on the panel: Shift + Assign, or Assign + Up)");
 		m_pfRandom.onClick = [this] { panelFunction(0, -1); };
-		m_pfUndo.setTooltip("Undo the last random (key Z; on the panel: Shift + Down)");
+		m_pfUndo.setTooltip("Undo the last random (key Z; on the panel: Assign + Down)");
 		m_pfUndo.onClick = [this] { panelFunction(3, -1); };
 		for(int i = 0; i < 4; ++i)
 		{
@@ -1482,7 +1482,7 @@ namespace g1gui
 			const juce::String letter = juce::String::charToString(static_cast<juce::juce_wchar>('A' + i));
 			b.setButtonText(letter);
 			b.setTooltip("Variation " + letter + ": click to recall it (key " + juce::String(i + 1) + "), Ctrl + click to store it (Ctrl + " +
-				juce::String(i + 1) + "; on the panel: Shift + Right or Left, then " + letter + ")");
+				juce::String(i + 1) + "; on the panel: Assign + Right or Left, then " + letter + ")");
 			b.onClick = [this, i] { panelFunction(juce::ModifierKeys::getCurrentModifiers().isCommandDown() ? 1 : 2, i); };
 		}
 		for(auto* b : std::initializer_list<juce::Component*>{&m_pfRandom, &m_pfUndo, &m_pfVars[0], &m_pfVars[1], &m_pfVars[2], &m_pfVars[3]})
@@ -2597,15 +2597,16 @@ namespace g1gui
 		if(!m_gesture.empty())
 			return;		// one at a time
 		updateMode();
-		if(m_mode != Mode::Patch || m_shift->isPressed())
+		if(m_mode != Mode::Patch || m_shift->isPressed() || m_assign->isPressed())
 		{
-			m_tip.flash(m_shift->isPressed() ? "Let Shift go first" : "On the patch screen only");
+			m_tip.flash(m_mode != Mode::Patch ? "On the patch screen only" : m_shift->isPressed() ? "Let Shift go first" : "Let Assign go first");
 			return;
 		}
 		static constexpr std::array<MatrixBit, 4> nav = {MatrixBit{1, 4}, MatrixBit{1, 5}, MatrixBit{1, 7}, MatrixBit{1, 6}};	// up, left, right, down
 		static constexpr std::array<MatrixBit, 4> slots = {MatrixBit{0, 2}, MatrixBit{0, 3}, MatrixBit{0, 4}, MatrixBit{0, 5}};
-		const MatrixBit shift{2, 7};
-		m_gesture = {{shift, true}, {nav[_nav], true}, {nav[_nav], false}, {shift, false}};
+		// Assign + the navigator key (G1-Mods moved them from Shift on 2026-11-21: Shift + A-D sets a
+		// slot on or off). The random is Assign + Up here: Shift + Assign as well on the panel.
+		m_gesture = {{g_btnAssign, true}, {nav[_nav], true}, {nav[_nav], false}, {g_btnAssign, false}};
 		if(_slot >= 0)
 		{
 			m_gesture.push_back({slots[static_cast<size_t>(_slot)], true});
