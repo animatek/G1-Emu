@@ -5,6 +5,12 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-11-26
+
+- [Plugin] Codex: **size the runner's audio rings for the announced host block, look-ahead and guard**; a 32,768-frame block at 48 kHz no longer exceeds the old fixed 32K-frame ring. Added a boundary test for the full 33,008-frame target. Checked: Release build, `g1audiobridgetest`, all 22 G1 tests, 10 golden WAVs byte-identical; Regular benchmark 4.43-5.20x real time with zero DSP overruns.
+- [Core] Codex: **make rack and Micro ADC values atomic** where the UI or audio thread writes knobs and the emulated CPU reads them. Checked: Release build, all 22 G1 tests and 10 golden WAVs byte-identical.
+- [Tests] Codex: **boot the preset and runner tests from their factory/discovered OS instead of the maintainer's settings**; the Micro runner skips when no Micro OS is available, and `G1_FLASH` can select a test flash copy. Checked: `g1presetstest`, `g1runnertest` and `g1runnertest-micro` pass with the current personal settings; all 22 G1 tests pass.
+
 ## 2026-11-21
 
 - [Window] Claude: **the panel-function buttons follow G1-Mods' randoms as a row**: "Random +" (key R, Assign + Up) and "Random -" (key Z, Assign + Down, where Undo was), Random 0 being the patch as it was. Checked: built; the gestures by G1-Mods' `check_panel.py`.

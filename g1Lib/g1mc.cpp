@@ -59,15 +59,19 @@ namespace g1
 
 		// The OS reads the master volume from the ADC and sets the last DSP's gain (Y:$5F) with it.
 		// At zero, nothing comes out. The other knobs stay at zero.
+		for(auto& adc : m_adc)
+			adc.store(0, std::memory_order_relaxed);
 		m_adc[g_adcVolume] = 0xff;
 
 		// Serial ADC on the QSPI (the Micro's knobs): each word sent comes back as the value of its queue
 		// entry, which the OS stores as RX >> 1. The rack never uses the QSPI. Entry 3 is the volume
 		// (found by trying them: the Micro makes no sound with it at zero), the others stay at zero.
+		for(auto& adc : m_qspiAdc)
+			adc.store(0, std::memory_order_relaxed);
 		m_qspiAdc[g_qspiVolume] = 0xff;
 		getQSM().setSpiWriteCallback([this](const uint16_t, const uint8_t _queue)
 		{
-			Mc68k::write16(0xfffd00 + 2u * (_queue & 15u), static_cast<uint16_t>(m_qspiAdc[_queue & 15u] << 1));
+			Mc68k::write16(0xfffd00 + 2u * (_queue & 15u), static_cast<uint16_t>(m_qspiAdc[_queue & 15u].load(std::memory_order_relaxed) << 1));
 		});
 		// The Micro's buttons come in on port F (setMicroButton), active low: released, their bits read
 		// 1. Reading 0 there made the Micro's OS see all three held from power-on, so none ever did
@@ -500,7 +504,7 @@ namespace g1
 			// That is how the OS uses it: at boot it selects and reads twice (the second is the good one);
 			// at runtime it selects the next channel, reads, and stores the value in the previous one ($1041BE).
 			const auto v = m_adcResult;
-			m_adcResult = m_adc[m_adcSelect];
+			m_adcResult = m_adc[m_adcSelect].load(std::memory_order_relaxed);
 			return v;
 		}
 		return 0;

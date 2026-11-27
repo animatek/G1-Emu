@@ -206,12 +206,12 @@ namespace g1
 		uint32_t m_pcPortIrqs = 0;
 		// The SIM's periodic interrupt timer (PIT): the OS's system clock.
 		uint16_t m_picr = 0, m_pitr = 0;
-		std::array<uint8_t, 256> m_adc{};	// set in the constructor: volume at full, knobs at zero
+		std::array<std::atomic<uint8_t>, 256> m_adc{};	// UI/audio thread writes; CPU thread reads
 		uint8_t m_adcSelect = 0, m_adcResult = 0;
 		uint8_t m_microSegments = 0;
 		std::array<std::atomic<uint8_t>, 2> m_microDigits{};	// the Micro's 7-segment display: what each digit last showed
 		std::atomic<uint8_t> m_microButtons{0};	// the Micro's buttons on port F, 1 = pressed (setMicroButton)
-		std::array<uint8_t, 16> m_qspiAdc{};	// the Micro's knobs, read through the QSPI: one value per queue entry
+		std::array<std::atomic<uint8_t>, 16> m_qspiAdc{};	// the Micro's knobs, read through the QSPI
 		uint8_t m_ledLatch = 0, m_panelRows = 0xff;
 		std::array<std::atomic<uint8_t>, 4> m_leds{};
 		std::array<std::atomic<uint8_t>, 3> m_buttons{};	// 1 = pressed
@@ -279,12 +279,12 @@ namespace g1
 			return out;	// oldest first
 		}
 		// Panel knobs: ADC value for each multiplexer code (what the OS writes to $202000)
-		void setAdc(uint8_t _value) { m_adc.fill(_value); }
-		void setAdc(uint8_t _select, uint8_t _value) { m_adc[_select] = _value; }
+		void setAdc(uint8_t _value) { for(auto& adc : m_adc) adc.store(_value, std::memory_order_relaxed); }
+		void setAdc(uint8_t _select, uint8_t _value) { m_adc[_select].store(_value, std::memory_order_relaxed); }
 		// The Micro Modular reads its knobs (volume included) from a serial ADC on the QSPI, not from
 		// the rack's multiplexer: queue entry _entry answers with _value (0-255).
-		void setQspiAdc(uint8_t _entry, uint8_t _value) { m_qspiAdc[_entry & 15] = _value; }
-		uint8_t qspiAdc(uint8_t _entry) const { return m_qspiAdc[_entry & 15]; }
+		void setQspiAdc(uint8_t _entry, uint8_t _value) { m_qspiAdc[_entry & 15].store(_value, std::memory_order_relaxed); }
+		uint8_t qspiAdc(uint8_t _entry) const { return m_qspiAdc[_entry & 15].load(std::memory_order_relaxed); }
 		// The Micro's buttons, on the 68331's port F, active low (a bit reads 0 while its button is
 		// held: the OS's is-held test, $102CA2-$102CDC, answers yes for a clear bit). The OS turns a
 		// change of bit 3 into event $405 (Shift), bit 1 into $40E (the upper button: the next patch;
@@ -299,7 +299,7 @@ namespace g1
 		}
 		// The Micro's display: the segment bits of digit _digit (0 or 1), as the OS last drove them.
 		uint8_t microDigit(uint32_t _digit) const { return m_microDigits[_digit & 1].load(std::memory_order_relaxed); }
-		uint8_t adc(uint8_t _select) const { return m_adc[_select]; }
+		uint8_t adc(uint8_t _select) const { return m_adc[_select].load(std::memory_order_relaxed); }
 		uint32_t getSR() const;
 	private:
 		uint32_t m_sciDataWrites = 0;

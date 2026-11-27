@@ -70,7 +70,10 @@ namespace g1app
 		static constexpr double EmuRate = 96000.0;		// the G1's sample rate
 		static constexpr size_t Outs = 4, Ins = 2;		// the back panel: four outputs, two inputs
 
-		explicit AudioBridge(const float _gain) : m_gain(_gain), m_out(1 << 15), m_in(1 << 15) {}
+		// The plugin sizes both rings for the host's announced maximum block and its
+		// look-ahead. Standalone audio keeps the fixed 32K-frame cushion.
+		explicit AudioBridge(const float _gain, const size_t _bufferFrames = 1 << 15)
+			: m_gain(_gain), m_out(_bufferFrames), m_in(_bufferFrames) {}
 
 		// Called when the device opens, and again if it reopens at another rate.
 		// Serialize with render() (the device's stopped/about-to-start lifecycle); DSP push()

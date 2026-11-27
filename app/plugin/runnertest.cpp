@@ -5,7 +5,7 @@
 // G1_MODEL=expanded runs it on an Expanded (8 DSPs): the outputs then come from DSP 7.
 //
 // Boots a G1 from the ROM (found like the standalone finds it) with a copy of the standalone's
-// flash when there is one, and plays note 60 on channel 1 from a fake host:
+// flash when there is one (G1_FLASH selects a test copy), and plays note 60 on channel 1 from a fake host:
 //
 //   1. offline, blocks of 256 frames;
 //   2. offline, blocks of random sizes from 1 to 512, same announced maximum and so same latency.
@@ -227,10 +227,8 @@ int main(int _argc, char** _argv)
 	}
 
 	g1app::HostOptions options;
-	options.load(g1app::defaultSettingsPath());
-	// The settings give the ROM, not the model: one left on the Micro would hand a 4-DSP G1 the Micro's
-	// OS, which then waits for ever. G1_MODEL still picks one.
-	options.expanded = options.micro = false;
+	// Use the factory rack OS or the discovered Micro updater, not the user's chosen OS: a rack
+	// image in a Micro runner can wait forever. G1_ROM and G1_OS remain explicit test overrides.
 	if(const char* v = std::getenv("G1_ROM"))
 		options.rom = v;
 	const auto search = g1app::findRom({}, options.rom);
@@ -239,6 +237,11 @@ int main(int _argc, char** _argv)
 	setup.os = options.loadOs(osNote);
 	if(!osNote.empty())
 		std::printf("%s\n", osNote.c_str());
+	if(options.dspCount() == g1::g_microDsps && setup.os.empty())
+	{
+		std::printf("skipped: no Micro OS\n");
+		return 77;
+	}
 	if(!search.found() || !g1app::inspectRom(search.path, setup.rom).ok())
 	{
 		std::printf("skipped: no ROM\n");
@@ -251,6 +254,8 @@ int main(int _argc, char** _argv)
 		auto flashPath = std::filesystem::path(g1app::defaultFlashPath());
 		if(g1app::HostOptions().dspCount() == g1::g_microDsps)
 			flashPath = flashPath.parent_path() / "flash-micro.bin";
+		if(const char* path = std::getenv("G1_FLASH"))
+			flashPath = path;
 		std::ifstream f(flashPath, std::ios::binary);
 		setup.flash.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 		if(setup.flash.size() != g1::Flash::Size)

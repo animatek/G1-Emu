@@ -42,7 +42,7 @@ namespace g1app
 		MidiTransport* _pcPort, const int _pcIndex, SlotKeeper* _keeper, SynthSettingsLink* _settings, DirectLink* _link, PresetsLink* _presets)
 		: m_engine(_engine), m_pcPort(_pcPort), m_link(_link), m_pcIndex(_pcIndex), m_keeper(_keeper), m_settings(_settings), m_presets(_presets), m_rate(_rate > 0 ? _rate : 48000.0), m_ahead(aheadFor(m_rate, _maxBlock)),
 		  m_latency(m_ahead + guardFor(m_rate)),
-		  m_bridge(std::pow(10.0f, _gainDb / 20.0f))
+		  m_bridge(std::pow(10.0f, _gainDb / 20.0f), std::max<size_t>(1 << 15, m_latency))
 	{
 		m_bridge.setRate(static_cast<uint32_t>(std::lround(m_rate)));
 

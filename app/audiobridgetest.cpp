@@ -36,6 +36,15 @@ int main()
 	check(ring.pop(frame) && frame[0] == 6, "last retained frame");
 	check(ring.push({7}) && ring.skip(100) == 1, "skip limited to available");
 
+	// A host block of 32768 frames at 48 kHz makes the runner's 5 ms look-ahead exceed
+	// the old fixed output ring. The bridge must hold every frame up to that target.
+	g1app::AudioBridge largeBlock(1, 32768 + 240 + 32);
+	largeBlock.setRate(48000);
+	for(size_t i = 0; i < 2 * (32768 + 240); ++i)
+		largeBlock.push(static_cast<int32_t>(i), 0, 0, 0);
+	check(largeBlock.produced() == 32768 + 240 && largeBlock.queued() == largeBlock.produced(),
+		"large host block fits the output ring without dropped frames");
+
 	// Exercise the SPSC ownership during concurrent producer writes and batch releases.
 	g1app::FrameRing<1> concurrent(64);
 	constexpr size_t count = 100000;
