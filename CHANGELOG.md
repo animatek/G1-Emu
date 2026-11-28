@@ -5,6 +5,10 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-11-27
+
+- [Plugin] Codex: **FX audio input follows the reported host latency**: timestamp inputs on the runner timeline, include the minimal emulated audio pipeline in FX compensation, and show the host's actual reported value. DSP output blocks retain their sample indices; input alignment follows the audio consumer's actual source position across underruns and restore races. Add a ROM-free queue-accounting check and an in-memory AudioIn-to-output integration test. Document the model and limits in `NOTES.md`. Verified on macOS/Apple Silicon Release: all plugin formats and standalone build; 24 Regular/Expanded, 44.1/48/96 kHz, fixed/random block combinations within one sample; all six starvation/reload/restore cases; five repeated Expanded restores; both realtime burst tests. Existing checks: 18 passed, two skipped for unavailable firmware/stored banks; Micro tests excluded without its OS. Final realtime runs had no audible-window underruns; one Expanded fixed-block run counted an underrun during silence. Ableton Live 12.4, 44.1 kHz, 512 samples: user reports the corrected local FX build sounds tight. Windows/Linux and a DAW null test remain unverified.
+
 ## 2026-11-16
 
 - [Plugin] Claude: **the Windows build is whole again after the audio workgroup's port**: `hostaudioworkgroup.h` included `juce_events` ahead of the Processor's own JUCE headers, and MSVC then failed in `juce_PushNotifications.h` (Windows' `small` macro) in every plugin target. The class is now plain C++ with a `poll()` the Processor's 20 Hz timer calls once a second, and the header carries no JUCE. Checked: Release build and the runner, slot keeper and VST3 tests on Linux; Windows and macOS by CI.

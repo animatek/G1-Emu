@@ -52,11 +52,16 @@ namespace g1app
 		const bool micro = mc.dspCount() == g1::g_microDsps;
 		mc.outputDsp().setBlockCallback([this, micro](const int32_t _o1, const int32_t _o2, const int32_t _o3, const int32_t _o4)
 		{
+			// The sample clock can jump while a DSP reloads. Preserve the host timeline across
+			// those gaps, without invalidating the input thread's cache line on every sample.
+			const auto origin = m_engine.mc().outputDsp().outputFrame() - m_outputSamples++;
+			if(origin != m_outputOrigin.load(std::memory_order_relaxed))
+				m_outputOrigin.store(origin, std::memory_order_release);
 			constexpr auto dc = Engine::OutputDc;
 			m_bridge.push(_o1 - dc, _o2 - dc, micro ? 0 : _o3 - dc, micro ? 0 : _o4 - dc);
 			m_health.output(_o1 - dc, _o2 - dc);
 		});
-		mc.getDsp(0).setInputProvider([this](int32_t& _l, int32_t& _r) { m_bridge.pullInput(_l, _r); });
+		mc.getDsp(0).setInputProvider([this](int32_t& _l, int32_t& _r) { pullTimedInput(_l, _r); });
 
 		char buf[160];
 		std::snprintf(buf, sizeof(buf), "plugin at %.0f Hz, latency %zu frames (%.1f ms), %+.0f dB",
@@ -88,6 +93,44 @@ namespace g1app
 		mc.setIdle(false);
 	}
 
+	size_t Runner::inputLatency() const
+	{
+		// AudioIn -> 4Output baseline: four codec/processing samples plus ten per hop
+		// (nine in the link ring, one in its DSP). Additional patch delays are intentional.
+		// See NOTES.md, "FX input timing", for the measurement and resampler tolerance.
+		const auto samples = 4 + 10 * (m_engine.mc().dspCount() - 1);
+		return m_latency + static_cast<size_t>(std::lround(samples * m_rate / AudioBridge::EmuRate));
+	}
+
+	void Runner::pullTimedInput(int32_t& _l, int32_t& _r)
+	{
+		_l = _r = 0;
+		const auto origin = m_outputOrigin.load(std::memory_order_acquire);
+		if(origin == UINT64_MAX)
+			return;
+		const auto frame = m_engine.mc().getDsp(0).inputFrame();
+		const double time = static_cast<double>(static_cast<int64_t>(frame - origin)) * m_rate / AudioBridge::EmuRate
+			- static_cast<double>(static_cast<int64_t>(m_inputSkew.load(std::memory_order_acquire)));
+		if(time < 0)
+			return;
+		const auto whole = static_cast<uint64_t>(std::floor(time));
+		while(const auto* input = m_inputQueue->front())
+		{
+			if(input->frame > whole)
+				break;
+			m_previousInput = *input;
+			m_inputQueue->pop();
+		}
+		const auto* next = m_inputQueue->front();
+		int32_t* values[] = {&_l, &_r};
+		for(size_t c = 0; c < 2; ++c)
+		{
+			const float a = m_previousInput.frame == whole ? m_previousInput.samples[c] : 0.0f;
+			const float b = next && next->frame == whole + 1 ? next->samples[c] : 0.0f;
+			*values[c] = static_cast<int32_t>((a + (b - a) * static_cast<float>(time - whole)) * 8388607.0f);
+		}
+	}
+
 	void Runner::setGainDb(const float _gainDb)
 	{
 		m_bridge.setGain(std::pow(10.0f, _gainDb / 20.0f));
@@ -115,6 +158,7 @@ namespace g1app
 			// what is queued, not with what is owed.
 			m_debt = 0;
 		}
+		m_inputSkew.store(m_bridge.sourcePosition() - m_consumed.load(std::memory_order_relaxed), std::memory_order_release);
 
 		// How far ahead of its own pace the host is calling (#86). A sound card's callback comes one
 		// block after the last, give or take its jitter; a prefetch thread (ASIO-Guard in Cubase and
@@ -144,8 +188,18 @@ namespace g1app
 		{
 			// Never more than the emulator is allowed to be ahead, or it could never be there.
 			const size_t n = std::min(_frames - done, m_ahead);
-			if(_ins && _numIns)
-				m_bridge.pushInputs(_ins, _numIns, done, n);
+			const auto inputStart = m_consumed.load(std::memory_order_relaxed) + m_latency;
+			for(size_t i = 0; i < n; ++i)
+			{
+				InputFrame input;
+				input.frame = inputStart + i;
+				for(size_t c = 0; _ins && c < std::min<size_t>(2, _numIns); ++c)
+					if(_ins[c])
+						input.samples[c] = AudioBridge::cleanInput(_ins[c][done + i]);
+				// If the worker is stopped long enough to fill this bounded queue, drop the
+				// new frame. Its timestamp leaves a silence gap, rather than delaying later audio.
+				m_inputQueue->push(input);
+			}
 
 			// Offline there is no deadline: wait for the worker, which is already allowed to be
 			// at least this far. Bounded all the same, in case it has died.
@@ -188,7 +242,11 @@ namespace g1app
 				m_primed = true;
 
 			// Only now may the worker go further, so the events queued for this block are all in.
-			m_consumed.store(m_consumed.load(std::memory_order_relaxed) + n, std::memory_order_release);
+			const auto consumed = m_consumed.load(std::memory_order_relaxed) + n;
+			// Audio input must follow the frames actually removed from the output ring, not
+			// the worker's pacing estimate: restore and callback snapshots can overlap.
+			m_inputSkew.store(m_bridge.sourcePosition() - consumed, std::memory_order_release);
+			m_consumed.store(consumed, std::memory_order_release);
 			done += n;
 		}
 		for(size_t c = AudioBridge::Outs; c < _numOuts; ++c)

@@ -54,6 +54,22 @@ int main()
 	}
 	producer.join();
 
+	// The plugin's input clock must count only frames actually taken, including discards.
+	// Missing output cannot advance it; after an overflow is drained it must catch production.
+	{
+		g1app::AudioBridge bridge(1);
+		bridge.setRate(96000);
+		for(int i = 0; i < 6; ++i)
+			bridge.push(i, i, i, i);
+		check(bridge.pull(nullptr, 0, 0, 2) == 2 && bridge.sourcePosition() == 2, "source clock follows actual pulls");
+		check(bridge.skip(100) == 4 && bridge.sourcePosition() == 6, "source clock includes actual skips");
+		check(bridge.pull(nullptr, 0, 0, 8) == 0 && bridge.sourcePosition() == 6, "missing output does not advance source clock");
+		for(int i = 0; i < 32768 + 9; ++i)
+			bridge.push(i, i, i, i);
+		bridge.skip(40000);
+		check(bridge.sourcePosition() == bridge.produced(), "drained overflow preserves source clock");
+	}
+
 	// Both input entry points must reject non-finite samples and bound finite extremes.
 	for(const bool render : {false, true})
 	{

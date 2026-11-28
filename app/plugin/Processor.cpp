@@ -636,7 +636,7 @@ namespace g1plugin
 		m_unstarted = false;
 		if(std::exchange(m_engineFresh, false))
 			replayPrograms();
-		return static_cast<int>(m_runner->latency());
+		return static_cast<int>(G1_PLUGIN_FX ? m_runner->inputLatency() : m_runner->latency());
 	}
 
 	// The latency startRunner() gave, told to the host with no lock held (#66).
@@ -1593,8 +1593,9 @@ namespace g1plugin
 		if(m_runner)
 		{
 			char buf[160];
+			const auto latency = static_cast<size_t>(getLatencySamples());
 			std::snprintf(buf, sizeof(buf), "Latency: %zu frames (%.1f ms at %.0f Hz), reported to the host\n",
-				m_runner->latency(), 1000.0 * static_cast<double>(m_runner->latency()) / m_runner->rate(), m_runner->rate());
+				latency, 1000.0 * static_cast<double>(latency) / m_runner->rate(), m_runner->rate());
 			d += buf;
 		}
 		if(m_engine)

@@ -887,6 +887,59 @@ Both pass since the fix ([CI run 35570337853](https://github.com/animatek/G1-Emu
 - **`$201000` + port F:** another 8-row matrix the OS scans ~19 000 times per second (`$1177CA`),
   probably the keyboard of the keyboard model. Nothing on the rack.
 
+## FX input timing
+
+The host's input samples need a timestamp, just as its MIDI does. Previously `Runner::process`
+pushed them into an untimed `AudioBridge` FIFO. DSP 0 consumed whatever was available and held the
+previous value when empty, while DSP 3's output could already be a block ahead of the host. The
+actual input-to-output delay therefore depended on worker scheduling and block partitioning; the
+reported `ahead + guard` was only the MIDI scheduling delay. A local Apple Silicon run of the
+minimal `tools/patches/AudioInTest.pch` at 48 kHz, maximum block 512, reproduced 156–256 frames of
+actual delay against 784 reported. Those numbers describe that run, not a stable old latency.
+
+Host audio is now queued at `consumed + latency + offset`. DSP 0 looks up and interpolates the
+samples for its absolute IRQD sample index, referred to the last DSP's output sample clock. Each
+output block carries its index through `flushAudio`; otherwise a batched flush would give every
+sample the same current DSP cycle count. The runner's boot/restore skew and forgiven underrun
+debt also apply to the input timeline. The audio callback publishes the source position actually
+removed from the output ring, including skips and overflow, rather than using the worker's
+separate pacing estimate. A forced restore on an Expanded exposed a 59-frame residual with the
+estimate: output production, queue snapshots, and host consumption can overlap. Missing or dropped input is silence rather than a held
+sample, and queue entries that are already in the past are discarded. No input scheduling is
+added to the standalone's device bridge.
+
+For FX, the host also needs the minimal audio path through the emulated synth. The working model
+is **4 + 10 × (DSP count − 1) samples at 96 kHz**: 34 on a Regular, 74 on an Expanded. Each hop
+contains the nine-sample link ring described above and a processing sample. This model is checked
+against AudioIn connected directly to 4Output under the rack ROM's factory OS, not a new hardware
+measurement or a promise that arbitrary patches have this delay. Extra delay introduced by a
+patch is intentional and is not included in compensation. The MIDI scheduling delay stays as it
+was; the FX processor reports the sum of that buffering and this minimal audio path, rounded to
+host frames.
+
+`g1fxlatencytest` boots its own in-memory engine and uploads the existing AudioInTest patch without
+storing a bank. It compares a short input burst's onset with the reported audio latency at
+44.1/48/96 kHz and maximum blocks 64/256/512, plus random subdivisions of a 512-frame maximum.
+The two linear resamplers and integer host-frame rounding allow an onset residual of one sample;
+this is an onset test, not a phase/null test of the complete resampler response. Regular and
+Expanded are separate CTest cases. Without a user-provided rack ROM they skip with code 77.
+Additional modes exercise sound-card-paced callbacks (`realtime`), worker starvation beyond the
+input queue's capacity (`underrun`), an acknowledged upload while processing (`reload`), and a
+restore race (`restore`). The starvation test requires an underrun, then verifies fresh input
+timing and silence after stale input has been discarded. Real-time results are machine/load
+dependent. They report boot, paced, and audible-window underruns separately, require the test
+burst to remain intact, and fail on an underrun in its audible window. They carry the separate
+`realtime` label rather than gating the normal CI `g1` suite.
+
+```sh
+cmake --build build --target g1fxlatencytest
+ctest --test-dir build -R '^g1fxlatencytest' --output-on-failure
+```
+
+Reported real-world reproduction: Ableton Live 12.4, 44.1 kHz, 512 samples, various patches. The
+user reports the updated FX build sounds tight in real time. No DAW null test or real-hardware
+latency comparison was recorded.
+
 ## Real time and cost
 
 - Where the time goes: the DSPs, in equal parts. One spinning thread per DSP (`g1mc.cpp`), synced
