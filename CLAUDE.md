@@ -81,8 +81,10 @@ a timer, a new engine sets them (`knobsFromEngine`). 128 programs are Program Ch
 since VST3 has no Program Change as MIDI. Outputs: Out 1/2 and Out 3/4 stereo, and the same four as
 mono buses Out 1..4, off until the host turns them on (#27); a channel on both gets a copy.
 `g1pluginfx` builds the same sources as **G1-Emu FX** (`G1_PLUGIN_FX=1`, VST3 category Fx, CLAP
-audio-effect): the only difference is that its In L/R is on from the start, for hosts that never
-offer an instrument's input (#76). Both share the instance numbers and the PC Port names.
+audio-effect): its In L/R is on from the start, for hosts that never offer an instrument's input
+(#76). FX also reports the runner buffering plus the minimal emulated audio-input pipeline;
+the instrument's MIDI latency stays as before (`NOTES.md`, "FX input timing"). Both share the
+instance numbers and the PC Port names.
 **Threads:** every instance runs its DSPs on threads. Serial for the second and later ones was tried
 and dropped (2026-10-26): it halves the CPU with the default patch, but real patches need more than
 a core serially and a second instance alone dropped out in Bitwig. `Engine` still takes `_threaded`;
