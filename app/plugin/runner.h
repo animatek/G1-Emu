@@ -82,6 +82,8 @@ namespace g1app
 		~Runner();	// stops the worker and detaches from the engine; the engine keeps its state
 
 		size_t latency() const { return m_latency; }
+		// Minimal AudioIn -> output pipeline, including codec and inter-DSP processing, at 96 kHz.
+		size_t inputLatency() const;
 		// Blocks that found the worker short and waited for it, the host being ahead of real time (#86).
 		uint64_t waits() const { return m_waits.load(std::memory_order_relaxed); }
 		// The last MIDI controller from the host, for the panel's MIDI Learn (MidiRouting). Any thread.
@@ -135,6 +137,15 @@ namespace g1app
 		};
 
 		void run();
+		struct InputFrame { uint64_t frame = 0; std::array<float, 2> samples{}; };
+		// Host frames, like MIDI events. Missing input is silence, never a held previous sample.
+		using InputQueue = SpscQueue<InputFrame, 32768>;
+		std::unique_ptr<InputQueue> m_inputQueue = std::make_unique<InputQueue>();
+		InputFrame m_previousInput;
+		std::atomic<uint64_t> m_outputOrigin{UINT64_MAX};
+		uint64_t m_outputSamples = 0; // worker thread, preserves alignment across DSP reloads
+		std::atomic<uint64_t> m_inputSkew{0};
+		void pullTimedInput(int32_t& _l, int32_t& _r);
 
 		Engine& m_engine;
 		MidiTransport* const m_pcPort;

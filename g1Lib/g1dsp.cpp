@@ -25,7 +25,8 @@ namespace g1
 		// The G1 works at 96 kHz with the DSPs at 82.944 MHz: 864 cycles per sample.
 		constexpr uint32_t g_samplerate = 96000;
 		constexpr uint32_t g_dspClock = 82944000;
-		constexpr uint32_t g_cyclesPerFrame = g_dspClock / g_samplerate;	// 864
+		constexpr uint32_t g_cyclesPerFrame = Dsp::CyclesPerFrame;
+		static_assert(g_cyclesPerFrame == g_dspClock / g_samplerate);
 
 		// The ESSIs run on the clock derived from their CRA: 2*(PM+1)*24 cycles per word, 96 on the
 		// links between DSPs (PM=1: 9 words per sample, exactly what DMA4 sends each block) and 144
@@ -509,6 +510,7 @@ namespace g1
 		if(p0 < 0x600 || p0 > 0x7fe || p1 < 0x600 || p1 > 0x7fe)
 			return;	// the sound program is not running yet
 		BlockFrame f;
+		f.frame = m_nextIrqd / g_cyclesPerFrame - 1;
 		// Each ESSI carries its pair reversed: first the even output (2 and 4), then the odd one
 		// (1 and 3). Checked with a 4Output and a different signal on each output.
 		f[0] = mem.get(dsp56k::MemArea_Y, p0 + 1);	// output 1
@@ -633,7 +635,7 @@ namespace g1
 		{
 			m_deadCycles += g_cyclesPerFrame;
 			if(m_blockCallback)
-				m_blocks.push_back({silence, silence, silence, silence});
+				m_blocks.push_back({{silence, silence, silence, silence}, m_deadCycles / g_cyclesPerFrame});
 		}
 	}
 
@@ -761,6 +763,7 @@ namespace g1
 		if(m_blockCallback)
 			for(const auto& f : m_blocks)
 			{
+				m_outputFrame = f.frame;
 				auto s24 = [](const dsp56k::TWord _v) { return static_cast<int32_t>(_v << 8) >> 8; };
 				m_blockCallback(s24(f[0]), s24(f[1]), s24(f[2]), s24(f[3]));
 			}
