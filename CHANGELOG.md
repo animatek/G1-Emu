@@ -5,6 +5,10 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-03
+
+- [Plugin] Invexis (with Claude): **the Presets page's Load .pch no longer stalls 30 s after the first packet** (#95). The runner tells the slot keeper about the PresetsLink's own packets through `editorSent`, so the keeper took packet 1 of a Load .pch for an editor's upload and set `m_editorUploading`; `speak(m_presets, ...)` was skipped while `editorUploading()` held, so the PresetsLink blocked itself until `EditorUploadMs` (30 s) lapsed, and the OS dropped the half upload with code 6 ("Error (1)" on the display, 99 % load and dropouts meanwhile, as the DSPs stop between packets). The PresetsLink now speaks while its own upload runs (`PresetsLink::uploading()`); the settings link still keeps out of an upload, and the keeper's own restore (`SlotKeeper::uploading()`) still holds both. Only patches of more than one packet were affected, which is why `g1pchtest` (no runner, single-packet patches) never showed it. Checked: `G1_PRESETS_TRACE=1` in Ableton Live 12 (VST3, M1, alpha.31) before the change shows packet 1 ACKed after 74 ms, packet 2 sent 30 s later and code 6; with the change, built for arm64 on macOS, Load .pch loads the same multi-packet patches into the slot. Not built on Linux or Windows here (CI).
+
 ## 2026-11-16
 
 - [Plugin] Claude: **the Windows build is whole again after the audio workgroup's port**: `hostaudioworkgroup.h` included `juce_events` ahead of the Processor's own JUCE headers, and MSVC then failed in `juce_PushNotifications.h` (Windows' `small` macro) in every plugin target. The class is now plain C++ with a `poll()` the Processor's 20 Hz timer calls once a second, and the header carries no JUCE. Checked: Release build and the runner, slot keeper and VST3 tests on Linux; Windows and macOS by CI.

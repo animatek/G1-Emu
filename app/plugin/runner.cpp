@@ -316,10 +316,17 @@ namespace g1app
 			// Nor while the keeper itself uploads a slot (a project going back in): the settings link's
 			// read between two packets made the OS drop it with error 6 and the slot came back empty. On
 			// the Micro, whose first packet is answered later, every time (Javier, 2026-11-03).
-			if(!m_editorSysex.inside && !(m_keeper && (m_keeper->editorUploading(nowMs()) || m_keeper->uploading())))
+			if(!m_editorSysex.inside && !(m_keeper && m_keeper->uploading()))
 			{
-				speak(m_settings, m_keeper, m_presets);
-				speak(m_presets, m_keeper, m_settings);
+				// The keeper also takes the PresetsLink's own upload (Load .pch) for an editor's: that
+				// must not hold the PresetsLink itself, or its next packet waits EditorUploadMs and the
+				// OS drops the half upload with code 6. The settings link still keeps out of it.
+				const bool presetsUploading = m_presets && m_presets->uploading();
+				const bool editorUploading = m_keeper && m_keeper->editorUploading(nowMs());
+				if(!editorUploading)
+					speak(m_settings, m_keeper, m_presets);
+				if(!editorUploading || presetsUploading)
+					speak(m_presets, m_keeper, m_settings);
 			}
 			bool midiIn = false;
 			while(const auto* e = m_events.front())
