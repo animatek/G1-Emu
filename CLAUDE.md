@@ -189,7 +189,7 @@ the four outputs and the links between DSPs; it also has probes for the panel (s
 | `g1Lib/g1thread.*` | Precise sleeps (Windows' `sleep_for` takes 15.6 ms) and keeping the emulator's threads out of EcoQoS (#63, #65). |
 | `g1Lib/g1knobs.h` | What each panel knob is assigned to (module, parameter, names, value), read from the OS's tables. |
 | `cmake/Dsp56300.cmake` | DSP core fixes, applied to a build copy of upstream's DSP56300 core (`G1_DSP56300_DIR`, default `~/src/dsp56300-upstream`; the 68k core still comes from `GEARMULATOR_DIR`): the ESSI clock keeping time in busy patches and never serving the link receivers (`Dsp::writeLinkRing` fills their ring), DMA and interrupt fixes, `x:aa` cycles, and a JIT failure that returns instead of recursing (#17). `tools/overlaycheck.py` says which patches apply to a given core tree. |
-| `cmake/Mc68k.cmake` | 68331 timer (GPT) fixes: the prescaler and compares that match once (#22), applied to a build copy of `gpt.cpp`. |
+| `cmake/Mc68k.cmake` | 68331 fixes, applied to build copies: the timer (GPT) prescaler and compares that match once (#22) in `gpt.cpp`, and the QSPI leak the Micro hit in `qsm.cpp`. |
 | `app/engine.*` | `Engine`: the G1 with nothing around it (ROM in, factory OS in the flash), and its user state as a difference against the factory flash, which never carries the OS. |
 | `app/hostlog.*`, `app/diaglog.*` | The shared log file; the `system:` line and the `health` line (output and link peaks, link misses) written a moment after MIDI comes in (#65). |
 | `app/hostconfig.*` | What every front end shares: the per-user directory, the settings file (`HostOptions`) and the status figures (`HostStats`). |

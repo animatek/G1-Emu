@@ -83,7 +83,33 @@ endforeach()
 file(WRITE "${g1_68k_overlay}/gpt.cpp.new" "${g1_gpt}")
 configure_file("${g1_68k_overlay}/gpt.cpp.new" "${g1_68k_overlay}/gpt.cpp" COPYONLY)
 
+# A QSPI leak. Every word the QSPI sent was also pushed into m_spiTxData, a deque nothing ever
+# reads (the data reaches its consumer through the TX callback). The Micro reads its knobs from a
+# serial ADC on the QSPI, which its OS scans without pause (g1mc.cpp), so memory grew for as long as
+# it ran; the rack never uses the QSPI. From joelanders' mc68k-md-mm (c0766a6, 2026-09), which
+# measured ~9 MB a second on a machine that scans its panel the same way. The member stays in
+# qsm.h, unused.
+file(READ "${g1_68k_source}/qsm.cpp" g1_qsm)
+foreach(pair
+		"\t\tm_spiTxData.push_back(data);\n|"
+		"#include \"qsm.h\"|#include \"${g1_68k_source}/qsm.h\""
+		"#include \"logging.h\"|#include \"${g1_68k_source}/logging.h\""
+		"#include \"mc68k.h\"|#include \"${g1_68k_source}/mc68k.h\"")
+	string(FIND "${pair}" "|" bar)
+	string(SUBSTRING "${pair}" 0 ${bar} before)
+	math(EXPR bar "${bar} + 1")
+	string(SUBSTRING "${pair}" ${bar} -1 after)
+	string(FIND "${g1_qsm}" "${before}" match)
+	if(match EQUAL -1)
+		message(FATAL_ERROR "Check the G1 fix for qsm.cpp: the external core has changed")
+	endif()
+	string(REPLACE "${before}" "${after}" g1_qsm "${g1_qsm}")
+endforeach()
+file(WRITE "${g1_68k_overlay}/qsm.cpp.new" "${g1_qsm}")
+configure_file("${g1_68k_overlay}/qsm.cpp.new" "${g1_68k_overlay}/qsm.cpp" COPYONLY)
+
 get_target_property(g1_68k_sources 68kEmu SOURCES)
 list(TRANSFORM g1_68k_sources REPLACE "^(.*/)?gpt\\.cpp$" "${g1_68k_overlay}/gpt.cpp")
+list(TRANSFORM g1_68k_sources REPLACE "^(.*/)?qsm\\.cpp$" "${g1_68k_overlay}/qsm.cpp")
 set_property(TARGET 68kEmu PROPERTY SOURCES "${g1_68k_sources}")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${g1_68k_source}/gpt.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${g1_68k_source}/gpt.cpp" "${g1_68k_source}/qsm.cpp")

@@ -261,6 +261,23 @@ g1_dsp_replace(jitblockchain.cpp
 		if (!m_jitCache[_pc].block || !canBeDefaultExecuted(_pc))
 			return nullptr;	// not generated (#17): the parent calls the stub instead of linking]=])
 
+# When the JIT merges X0/X1 (or Y0/Y1) into one host register for a read of all of X (Y), it
+# cleared the halves' "written" flags. Only the halves are stored back to the DSP's state (the
+# merged register is a read cache), so a write to x0/x1 followed by a read of x was lost, and so was
+# any write whose merge was emitted inside IFcc with a false condition. From joelanders'
+# dsp56300-md-mm (60b5a37 and c09f068, 2026-11), where it made three Machinedrum machines render
+# differently with the JIT than with the interpreter; not in upstream's dsp56300 as of 8b731966.
+g1_dsp_replace(jitdspregpoolregpair.cpp
+	[=[				replaceHigh(_dst, r64(regBase), r32(reg1));
+			}
+			m_pool.clearWritten(m_reg0);
+			m_pool.clearWritten(m_reg1);
+]=]
+	[=[				replaceHigh(_dst, r64(regBase), r32(reg1));
+			}
+			// The halves stay marked as written: only they are stored back (see cmake/Dsp56300.cmake).
+]=])
+
 foreach(source IN LISTS g1_dsp_files)
 	get_filename_component(name "${source}" NAME)
 	configure_file("${g1_dsp_prepare}/${name}" "${g1_dsp_overlay}/${name}" COPYONLY)
