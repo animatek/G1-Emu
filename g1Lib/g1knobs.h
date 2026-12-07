@@ -24,6 +24,7 @@ namespace g1
 		uint8_t type = 0;			// module type (7 = OscA...)
 		uint8_t value = 0;			// current value, 0..max
 		uint8_t max = 0;
+		uint32_t patchGeneration = 0;
 		std::string moduleName;		// the name given in the patch ("Mod"), or "Morph"
 		std::string paramName;		// the OS's short name ("Freq coars")
 	};
@@ -94,6 +95,7 @@ namespace g1
 			k.param = _param;
 			const uint32_t os = osShift();
 			const uint32_t base = SlotBase + os + k.slot * SlotStride;
+			k.patchGeneration = m_mc.patchGeneration(k.slot, os);
 
 			if(k.section == 2)
 			{

@@ -38,17 +38,14 @@ namespace
 	double play(g1app::HostClock& _clock, std::vector<Seen>& _seen, uint64_t& _frame, double _ppq, const uint32_t _frames,
 		const double _bpm, std::mt19937& _rng, const uint32_t _fixed = 0)
 	{
-		g1app::HostClock::Block block;
 		uint32_t done = 0;
 		while(done < _frames)
 		{
 			const uint32_t n = std::min(_frames - done, _fixed ? _fixed : std::uniform_int_distribution<uint32_t>(1, 2048)(_rng));
-			_clock.process(true, _bpm, _ppq, n, g_rate, block);
-			for(size_t i = 0; i < block.count; ++i)
+			_clock.process(true, _bpm, _ppq, n, g_rate, [&](const g1app::HostClock::Event& _e)
 			{
-				const auto& e = block.events[i];
-				_seen.push_back({_frame + e.offset, e.size, e.bytes[0], e.bytes[1], e.bytes[2]});
-			}
+				_seen.push_back({_frame + _e.offset, _e.size, _e.bytes[0], _e.bytes[1], _e.bytes[2]});
+			});
 			_ppq += _bpm / 60.0 / g_rate * n;
 			_frame += n;
 			done += n;
@@ -99,11 +96,31 @@ int main()
 		expect(!seen.empty() && seen.front().b0 == 0xfa && seen.front().frame == 0, "a Start first, at the first frame");
 		expect(count(seen, 0xf8) == 96, "96 ticks in 2 s at 120 BPM, in random blocks");
 		expect(ticksInPlace(seen, 0, 0, 0.0, 120.0), "each tick on its frame");
-		g1app::HostClock::Block block;
-		clock.process(false, 120.0, 4.0, 512, g_rate, block);
-		expect(block.count == 1 && block.events[0].bytes[0] == 0xfc, "a Stop when the transport stops");
-		clock.process(false, 120.0, 4.0, 512, g_rate, block);
-		expect(block.count == 0, "nothing while stopped");
+		seen.clear();
+		const auto emit = [&](const g1app::HostClock::Event& _e)
+		{
+			seen.push_back({_e.offset, _e.size, _e.bytes[0], _e.bytes[1], _e.bytes[2]});
+		};
+		clock.process(false, 120.0, 4.0, 512, g_rate, emit);
+		expect(seen.size() == 1 && seen[0].b0 == 0xfc, "a Stop when the transport stops");
+		seen.clear();
+		clock.process(false, 120.0, 4.0, 512, g_rate, emit);
+		expect(seen.empty(), "nothing while stopped");
+	}
+
+	// A block with more than 256 ticks, followed by another one on the same timeline.
+	{
+		g1app::HostClock large, sliced;
+		std::vector<Seen> a, b;
+		uint64_t fa = 0, fb = 0;
+		constexpr double bpm = 999.0;
+		play(large, a, fa, 0.0, 65536, bpm, rng, 32768);
+		play(sliced, b, fb, 0.0, 65536, bpm, rng, 2048);
+		expect(count(a, 0xf8) == 546 && ticksInPlace(a, 0, 0, 0.0, bpm), "all high-tempo ticks in oversized blocks");
+		expect(a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const Seen& x, const Seen& y)
+		{
+			return x.frame == y.frame && x.size == y.size && x.b0 == y.b0 && x.b1 == y.b1 && x.b2 == y.b2;
+		}), "oversized and sliced blocks give the same MIDI clock");
 	}
 
 	// The same in blocks of one frame, and of exactly one tick: nothing doubled or lost at the edges.

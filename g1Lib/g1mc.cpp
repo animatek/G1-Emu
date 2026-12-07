@@ -143,7 +143,7 @@ namespace g1
 			// Syncs are very frequent (~20,000 per second): the threads spin while waiting and only
 			// sleep if the CPU takes long (for instance when the emulator has time to spare).
 			uint32_t spins = 0;
-			while(job.generation.load(std::memory_order_acquire) == seen && !m_quitWorkers)
+			while(DspJob::generation(job.observe()) == seen && !m_quitWorkers)
 			{
 				// Spinning pays while the CPU is producing work; when the front end has said it is going
 				// to sleep (setIdle), the next job is far away and the thread sleeps straight away.
@@ -154,23 +154,24 @@ namespace g1
 				}
 				std::unique_lock lock(m_wakeMutex);
 				++m_sleepers;
-				m_wake.wait(lock, [&] { return job.generation.load() != seen || m_quitWorkers; });
+				m_wake.wait(lock, [&] { return DspJob::generation(job.observe(std::memory_order_seq_cst)) != seen || m_quitWorkers; });
 				--m_sleepers;
 			}
 			if(m_benchEnabled)
 				m_threadWaitingNs[dsp].fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - waitStart).count()), std::memory_order_relaxed);
 			if(m_quitWorkers)
 				return;
-			seen = job.generation.load(std::memory_order_acquire);
+			const auto ticket = job.observe();
+			seen = DspJob::generation(ticket);
 			std::chrono::steady_clock::time_point busyStart;
 			if(m_benchEnabled)
 				busyStart = std::chrono::steady_clock::now();
-			if(job.claimed.exchange(true, std::memory_order_acq_rel))
-				continue;	// the CPU took it (waitDsp) and clears busy itself
+			if(!job.claim(ticket))
+				continue;
 			m_dsps[dsp]->catchUp(job.target, false);
 			if(m_benchEnabled)
 				m_threadBusyNs[dsp].fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - busyStart).count()), std::memory_order_relaxed);
-			job.busy.store(false, std::memory_order_release);
+			job.complete(ticket);
 		}
 	}
 
@@ -346,10 +347,7 @@ namespace g1
 	void Microcontroller::launchDsp(const uint32_t _dsp, const uint64_t _target)
 	{
 		auto& job = m_jobs[_dsp];
-		job.target = _target;
-		job.claimed.store(false, std::memory_order_relaxed);
-		job.busy.store(true, std::memory_order_relaxed);
-		job.generation.fetch_add(1, std::memory_order_seq_cst);	// seq_cst: pairs with ++m_sleepers in workerLoop
+		job.publish(_target);
 		if(m_sleepers.load() > 0)
 		{
 			std::lock_guard lock(m_wakeMutex);
@@ -360,10 +358,11 @@ namespace g1
 	void Microcontroller::waitDsp(const uint32_t _dsp)
 	{
 		auto& job = m_jobs[_dsp];
-		if(!job.busy.load(std::memory_order_acquire))
+		const auto ticket = job.observe();
+		if(DspJob::done(ticket))
 			return;
 		// Not started yet: rather than wait for its worker, the CPU runs it.
-		if(!job.claimed.exchange(true, std::memory_order_acq_rel))
+		if(job.claim(ticket))
 		{
 			std::chrono::steady_clock::time_point busyStart;
 			if(m_benchEnabled)
@@ -372,13 +371,13 @@ namespace g1
 			if(m_benchEnabled)
 				m_threadBusyNs[_dsp].fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - busyStart).count()), std::memory_order_relaxed);
 			m_cpuRanDsp.fetch_add(1, std::memory_order_relaxed);
-			job.busy.store(false, std::memory_order_release);
+			job.complete(ticket);
 			return;
 		}
 		std::chrono::steady_clock::time_point waitStart;
 		if(m_benchEnabled)
 			waitStart = std::chrono::steady_clock::now();
-		while(job.busy.load(std::memory_order_acquire))
+		while(!DspJob::done(job.observe()))
 			cpuPause();
 		if(m_benchEnabled)
 			m_cpuWaitingNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - waitStart).count()), std::memory_order_relaxed);
@@ -616,6 +615,10 @@ namespace g1
 		if(addr < g_memSize)
 		{
 			m_mem[addr] = _val;
+			// The rack OS advances this slot's PC Port patch ID on replacement. Count the
+			// writes, since the ID itself wraps after 64. The official update moves it by $20.
+			if((addr & ~0x23u) == 0x1c578c)
+				m_patchGeneration[(addr & 0x20u) != 0][addr & 3].fetch_add(1, std::memory_order_release);
 			return;
 		}
 		if(isInternalPeripheral(addr))

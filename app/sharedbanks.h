@@ -45,20 +45,15 @@ namespace g1app
 		Sync sync(const std::vector<uint8_t>& _flash, bool _withOs, std::string& _note);
 		bool behind() const { return m_behind; }
 
-		// A patch an editor stored: the bank and position, and the slot's patch as an editor uploads it.
+		// The location of a completed editor Store.
 		struct Store
 		{
 			uint8_t bank = 0, position = 0;
-			std::vector<std::vector<uint8_t>> sections;
 		};
-		// For a G1 that is behind: a G1 of the same model and OS boots on the file, takes each patch in
-		// slot A and stores it where it was stored, and the result is written. The file is locked for
-		// all of it. Takes a few seconds of CPU.
+		// Read those positions from the instance's flash snapshot, then store the patches into
+		// the current shared memory using the OS. The live slots may already hold other patches.
 		bool replay(const std::vector<uint8_t>& _rom, const std::vector<uint8_t>& _os, uint32_t _dspCount,
-			const std::vector<Store>& _stores, std::string& _note);
-
-		// The PatchHandling Store an editor sends (`41 0B slot bank position`): false for anything else.
-		static bool parseStore(const std::vector<uint8_t>& _msg, uint8_t& _slot, uint8_t& _bank, uint8_t& _position);
+			const std::vector<uint8_t>& _flash, const std::vector<Store>& _stores, std::string& _note);
 
 	private:
 		std::string m_path;

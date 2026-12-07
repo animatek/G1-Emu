@@ -6,6 +6,7 @@
 #include "dsp56kEmu/peripherals.h"
 #include "dsp56kBase/logging.h"
 #include "../g1Lib/g1cycleprofile.h"
+#include "../g1Lib/g1dspjob.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -325,6 +326,23 @@ void postRtiCheckpoint(uint32_t blockSize)
 	std::printf("OBSERVED: RTI postpones the pending interrupt by %u NOP cycles (block size %u)\n", blockSize, blockSize);
 }
 
+void dspJobGeneration()
+{
+	g1::DspJob job;
+	job.publish(100);
+	const auto workerTicket = job.observe();	// the worker pauses here
+	const auto cpuTicket = job.observe();
+	require(job.claim(cpuTicket) && job.target == 100, "CPU must be able to take an unclaimed DSP job");
+	job.complete(cpuTicket);
+	job.publish(200);
+	require(!job.claim(workerTicket), "a worker resuming with an old ticket must leave the new job ready");
+	const auto nextTicket = job.observe();
+	require(job.claim(nextTicket) && job.target == 200, "the current ticket claims the correct target");
+	require(!g1::DspJob::done(job.observe()) && !job.claim(nextTicket), "a running job has one claimant");
+	job.complete(nextTicket);
+	require(g1::DspJob::done(job.observe()), "the join observes the current job's completion");
+}
+
 int main()
 {
 	// The core reports JIT errors (bad encodings, blocks it could not emit) through its log, which
@@ -338,6 +356,7 @@ int main()
 
 	try
 	{
+		dspJobGeneration();
 		cycleProfile();
 		for(const auto blockSize : {1u, 32u})
 		{

@@ -2694,8 +2694,21 @@ namespace g1gui
 		const bool fromPatch = m_followToggle.getToggleState() && _k.assigned && !settling;
 		auto& target = m_knobTarget[_knob];
 		const double before = target;
-		if(!fromPatch)
-			target = m_mc.adc(g_knobAdc[_knob]);
+		// Not following the patch, a knob stays where it was turned, as on the hardware, when another
+		// patch comes in. But its parameter moved by something else (a MIDI CC, an editor, #93) while
+		// the knob stood still, to a value its position does not give, moves the knob there; turning
+		// it, or the knob moving another parameter, brings back its own position.
+		const int adc = m_mc.adc(g_knobAdc[_knob]);
+		auto& showsValue = m_knobShowsValue[_knob];
+		const auto& seen = m_knobSeen[_knob];
+		if(!_k.assigned || !sameAssignment(_k, seen) || _k.patchGeneration != seen.patchGeneration || adc != m_knobAdcSeen[_knob])
+			showsValue = false;
+		else if(_k.value != seen.value && !settling && !givesValue(adc, _k))
+			showsValue = true;
+		m_knobSeen[_knob] = _k;
+		m_knobAdcSeen[_knob] = adc;
+		if(!fromPatch && !showsValue)
+			target = adc;
 		else if(!givesValue(static_cast<int>(target), _k))
 			target = g1::KnobMap::positionFor(_k.value, _k.max);
 		// else it stays: a position that already gives the value (a stepped knob turned or set by

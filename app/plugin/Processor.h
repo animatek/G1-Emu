@@ -340,6 +340,7 @@ namespace g1plugin
 		uint32_t m_engineDsps = 0;
 		static constexpr uint32_t SyncQuietMs = 1500;
 		void startSync(bool _wait);				// m_lifecycle held
+		void stopAndSync();					// m_lifecycle held
 		void joinSync();
 
 		// A state the host gave before there was an engine (or with no ROM at all): it is what
@@ -353,7 +354,6 @@ namespace g1plugin
 		double m_rate = 0;
 		int m_maxBlock = 0;
 		bool m_prepared = false;
-		juce::AudioBuffer<float> m_inputs;		// the inputs, copied before the outputs overwrite them
 
 		bool m_extrasOpen = false, m_knobDisplays = false, m_knobFollowsPatch = false;
 		Model m_model = Model::Regular;
@@ -387,7 +387,6 @@ namespace g1plugin
 		// second from timerCallback. No-op elsewhere.
 		g1app::HostAudioWorkgroup m_hostAudioWorkgroup;
 		uint32_t m_workgroupTicks = 0;
-		g1app::HostClock::Block m_clockBlock;
 		void replayPrograms();
 		std::string programsToString() const;
 		void programsFromString(const juce::String& _text);

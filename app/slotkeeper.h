@@ -51,6 +51,8 @@ namespace g1app
 		// Worker thread, with the engine lock held. _nowMs is the G1's own time (its CPU cycles).
 		void editorSent(const std::vector<uint8_t>& _bytes, uint64_t _nowMs);	// already given to the G1
 		void g1Sent(const std::vector<uint8_t>& _bytes, uint64_t _nowMs, std::vector<uint8_t>& _toEditor);
+		// Before the links filter their own replies from the PC Port stream.
+		void observeStoreReplies(const std::vector<uint8_t>& _bytes, uint64_t _nowMs);
 		void tick(uint64_t _nowMs, std::vector<uint8_t>& _toG1);
 
 		// Any thread. What the slots hold, as far as the keeper knows; restore() sends them to the
@@ -60,8 +62,7 @@ namespace g1app
 		// Goes up each time what the keeper holds for a slot changes: the plugin tells its host the
 		// project changed, so a DAW asks to save it.
 		uint32_t revision() const { return m_revision.load(std::memory_order_relaxed); }
-		// The Stores an editor sent since the last call, each with what the keeper has for its slot:
-		// what a G1 behind the shared memory stores into it again (SharedBanks::replay).
+		// The bank positions the OS confirmed it stored since the last call.
 		std::vector<SharedBanks::Store> takeStores();
 		// _slot may have changed in a way the OS tells no one (the System menu's patch settings):
 		// read it again once the PC Port is quiet.
@@ -111,8 +112,10 @@ namespace g1app
 		bool m_editorWaits = false;	// the editor spoke to an idle keeper: replies are its own
 		std::atomic<State> m_state{State::Boot};
 		std::atomic<uint32_t> m_revision{0};
-		struct StoreSent { uint8_t slot, bank, position; };
-		std::vector<StoreSent> m_stores;	// m_mutex
+		struct StoreSent { SharedBanks::Store where; uint64_t deadline; };
+		std::vector<StoreSent> m_pendingStores;
+		std::vector<uint8_t> m_storeRx;
+		std::vector<SharedBanks::Store> m_stores;	// m_mutex
 		std::array<int, SlotCount> m_uploadTries{};	// a restore's tries per slot
 		std::array<bool, SlotCount> m_uploadPending{};	// restored slots not yet sent to the G1
 		uint64_t m_lastActivity = 0;	// the editor's last message, or the G1's last change report

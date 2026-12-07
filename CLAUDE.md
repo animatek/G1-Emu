@@ -126,8 +126,9 @@ clap-juce-extensions; `clap-validator` passes it. The design is
   or the Micro's `flash-micro.bin`, shared by the standalone and every instance. An instance starts
   from it (a project brings back its slots, knobs and settings, not its own banks; those are used
   only while there is no shared memory yet) and puts back what it stores 1.5 s after the flash was
-  last written, under a file lock. One that is behind (another G1 wrote since) writes nothing over
-  it: the Stores its editor sent are replayed into the file by a headless G1. The standalone sets
+  last written, under a file lock. Closing or replacing the plugin's engine flushes pending flash
+  writes after stopping the runner. If another G1 wrote in the meantime, the plugin replays
+  confirmed editor Stores from their bank positions in its flash snapshot. The standalone sets
   its banks aside when behind. `g1sharedbankstest` tests it; **`g1vst3check` writes into the real
   memory**: run it with `HOME` set to a scratch directory.
 - **The Micro is its own plugin**, G1-Emu Micro (`G1_PLUGIN_MICRO=1`): G1-Emu is a Regular or an

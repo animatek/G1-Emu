@@ -9,6 +9,7 @@
 
 #include "g1dsp.h"
 #include "g1flash.h"
+#include "g1dspjob.h"
 #include "g1duart.h"
 #include "g1lcd.h"
 
@@ -103,6 +104,11 @@ namespace g1
 		uint8_t read8(uint32_t _addr) override;
 		void write16(uint32_t _addr, uint16_t _val) override;
 		void write8(uint32_t _addr, uint8_t _val) override;
+
+		uint32_t patchGeneration(uint8_t _slot, uint32_t _osShift) const
+		{
+			return m_patchGeneration[_osShift != 0][_slot & 3].load(std::memory_order_acquire);
+		}
 
 		// Accesses outside ROM/RAM and the internal peripherals, by address.
 		const std::map<uint32_t, UnknownAccess>& unknownAccesses() const { return m_unknown; }
@@ -238,19 +244,9 @@ namespace g1
 		bool m_threaded = true;
 		uint32_t m_workerCount = 0;		// thread w runs DSPs w, w + m_workerCount...
 		std::vector<std::thread> m_workers;
-		// One job per DSP, on its own cache line: the CPU sets the target and bumps the generation,
-		// the worker runs up to it and clears busy. Whoever claims it first runs it: the CPU, when it
-		// must wait for a DSP whose worker has not started it yet (busy with its other DSP, or not
-		// woken), runs it itself instead of waiting (waitDsp). The same work either way, so the
-		// output does not change; only the CPU's idle waits do.
-		struct alignas(64) DspJob
-		{
-			std::atomic<uint64_t> generation{0};
-			std::atomic<bool> busy{false};
-			std::atomic<bool> claimed{false};
-			uint64_t target = 0;
-		};
+		// The CPU may take an unclaimed job while its worker is busy with another DSP.
 		std::array<DspJob, g_maxDsps> m_jobs;
+		std::array<std::array<std::atomic<uint32_t>, 4>, 2> m_patchGeneration{};	// factory and updated rack OS
 		std::atomic<uint32_t> m_sleepers{0};
 		std::atomic<bool> m_idle{false};
 		std::atomic<bool> m_quitWorkers{false};

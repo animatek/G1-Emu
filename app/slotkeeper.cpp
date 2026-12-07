@@ -324,17 +324,38 @@ namespace g1app
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
 		std::vector<SharedBanks::Store> out;
-		for(const auto& s : m_stores)
-		{
-			SharedBanks::Store store;
-			store.bank = s.bank;
-			store.position = s.position;
-			if(s.slot < m_slots.size())
-				store.sections = m_slots[s.slot].sections;
-			out.push_back(std::move(store));
-		}
-		m_stores.clear();
+		out.swap(m_stores);
 		return out;
+	}
+
+	void SlotKeeper::observeStoreReplies(const std::vector<uint8_t>& _bytes, const uint64_t _nowMs)
+	{
+		if(m_pendingStores.empty())
+			return;
+		m_pendingStores.erase(std::remove_if(m_pendingStores.begin(), m_pendingStores.end(),
+			[_nowMs](const StoreSent& _s) { return _s.deadline < _nowMs; }), m_pendingStores.end());
+		m_storeRx.insert(m_storeRx.end(), _bytes.begin(), _bytes.end());
+		forEachMessage(m_storeRx, [&](const std::vector<uint8_t>& _m)
+		{
+			// A successful Store answers with a one-entry list: 00 16 00, then an
+			// explicit bank/position (03), the patch name and the list end marker 02.
+			if(!isClavia(_m) || ccOf(_m) != CcAck || _m.size() < 17 || _m[5] != 0x13
+				|| _m[7] != 0 || _m[8] != 0x16 || _m[9] != 0 || _m[10] != 3 || _m[_m.size() - 3] != 2)
+				return;
+			const auto matches = [&](const SharedBanks::Store& _s) { return _s.bank == _m[11] && _s.position == _m[12]; };
+			const auto pending = std::find_if(m_pendingStores.begin(), m_pendingStores.end(),
+				[&](const StoreSent& _s) { return matches(_s.where); });
+			if(pending == m_pendingStores.end())
+				return;
+			{
+				std::lock_guard<std::mutex> lock(m_mutex);
+				if(std::none_of(m_stores.begin(), m_stores.end(), matches))
+					m_stores.push_back(pending->where);
+			}
+			m_pendingStores.erase(pending);
+		});
+		if(m_pendingStores.empty())
+			m_storeRx.clear();
 	}
 
 	void SlotKeeper::editorSent(const std::vector<uint8_t>& _bytes, const uint64_t _nowMs)
@@ -367,11 +388,8 @@ namespace g1app
 			m_editorUploading = cc >= 0x1c && cc <= 0x1f && !(cc & 2);
 			bool changes = cc == CcParameter || (cc >= 0x1c && cc <= 0x1f);
 			uint8_t slot = slotOf(_m);
-			if(uint8_t storeSlot, bank, position; SharedBanks::parseStore(_m, storeSlot, bank, position))
-			{
-				std::lock_guard<std::mutex> lock(m_mutex);
-				m_stores.push_back({storeSlot, bank, position});
-			}
+			if(cc == CcPatch && _m.size() == 11 && _m[4] == 0x41 && _m[5] == 0x0b && _m[7] < 9 && _m[8] < 99)
+				m_pendingStores.push_back({{_m[7], _m[8]}, _nowMs + UploadAckMs});
 			if(cc == CcPatch)
 			{
 				if(_m[4] == 0x41)	// PatchManagerCommand: only LoadPatch (bank to slot) changes a slot

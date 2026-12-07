@@ -144,6 +144,7 @@ namespace g1app
 		SynthSettingsLink* const m_settings;
 		PresetsLink* const m_presets;
 		const double m_rate;
+		const size_t m_maxBlock;
 		const size_t m_ahead;		// how far the worker may run past what the host has taken
 		const size_t m_latency;		// where the events go: ahead plus a guard (runner.cpp)
 		AudioBridge m_bridge;

@@ -451,6 +451,12 @@ namespace g1gui
 		std::array<double, 18> m_knobTarget{};			// where each knob is going (updateKnobs)
 		std::array<juce::uint32, 18> m_knobFollowUntil{};	// being moved continuously until then: read each frame (turnKnobs)
 		std::array<bool, 18> m_knobJump{};				// its last move was a jump from still: it turns into place
+		// Not following the patch: what each knob moved and the ADC when last looked at, and whether
+		// its parameter has since been moved by something else (a MIDI CC, an editor), so it shows
+		// the value until it is turned or moves something else (#93).
+		std::array<g1::KnobInfo, 18> m_knobSeen{};
+		std::array<int, 18> m_knobAdcSeen{};
+		std::array<bool, 18> m_knobShowsValue{};
 		std::optional<juce::VBlankAttachment> m_knobTurn;	// while a knob turns into place
 		double m_knobTurnLast = -1.0;					// the last frame's time, while they turn
 		std::array<LedView*, 18> m_knobLeds{};

@@ -40,7 +40,8 @@ namespace g1app
 
 	Runner::Runner(Engine& _engine, const double _rate, const size_t _maxBlock, const float _gainDb,
 		MidiTransport* _pcPort, const int _pcIndex, SlotKeeper* _keeper, SynthSettingsLink* _settings, DirectLink* _link, PresetsLink* _presets)
-		: m_engine(_engine), m_pcPort(_pcPort), m_link(_link), m_pcIndex(_pcIndex), m_keeper(_keeper), m_settings(_settings), m_presets(_presets), m_rate(_rate > 0 ? _rate : 48000.0), m_ahead(aheadFor(m_rate, _maxBlock)),
+		: m_engine(_engine), m_pcPort(_pcPort), m_link(_link), m_pcIndex(_pcIndex), m_keeper(_keeper), m_settings(_settings), m_presets(_presets), m_rate(_rate > 0 ? _rate : 48000.0),
+		  m_maxBlock(std::max<size_t>(_maxBlock, 1)), m_ahead(aheadFor(m_rate, m_maxBlock)),
 		  m_latency(m_ahead + guardFor(m_rate)),
 		  m_bridge(std::pow(10.0f, _gainDb / 20.0f), std::max<size_t>(1 << 15, m_latency))
 	{
@@ -142,8 +143,9 @@ namespace g1app
 		size_t done = 0;
 		while(done < _frames)
 		{
-			// Never more than the emulator is allowed to be ahead, or it could never be there.
-			const size_t n = std::min(_frames - done, m_ahead);
+			// Feed aliased FX input in the same slices as an announced-size callback, copying
+			// into the input ring before writing output. Output-only blocks can use the full lead.
+			const size_t n = std::min(_frames - done, _numIns ? m_maxBlock : m_ahead);
 			if(_ins && _numIns)
 				m_bridge.pushInputs(_ins, _numIns, done, n);
 
@@ -387,6 +389,8 @@ namespace g1app
 				pcOut.clear();
 				mc.getPcPort().takeTx(pcOut);
 				m_pcOut += pcOut.size();
+				if(m_keeper)
+					m_keeper->observeStoreReplies(pcOut, nowMs());
 				keepOwn(m_settings);
 				keepOwn(m_presets);
 				keepOwn(m_keeper);

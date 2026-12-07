@@ -13,9 +13,7 @@
 //
 // No allocation: it runs in the audio callback.
 
-#include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 
 namespace g1app
@@ -29,23 +27,15 @@ namespace g1app
 			uint8_t size;
 			uint8_t bytes[3];
 		};
-		static constexpr size_t MaxEvents = 256;	// 24 ticks a beat: a 16384-frame block at 44.1 kHz and 999 BPM is 148
-
-		struct Block
-		{
-			std::array<Event, MaxEvents> events;
-			size_t count = 0;
-		};
-
 		// One host block: whether the transport runs, its tempo and its position in quarter notes
-		// at the block's first frame. _block gets this block's events, in order.
-		void process(const bool _playing, const double _bpm, const double _ppq, const uint32_t _frames, const double _rate, Block& _block)
+		// at the block's first frame. Send each event in order, without a block-sized buffer.
+		template<typename Emit>
+		void process(const bool _playing, const double _bpm, const double _ppq, const uint32_t _frames, const double _rate, Emit&& _emit)
 		{
-			_block.count = 0;
-			if(!_playing || !(_bpm > 0) || !(_rate > 0) || _frames == 0)
+			if(!_playing || !std::isfinite(_bpm) || !(_bpm > 0) || !std::isfinite(_ppq) || !(_rate > 0) || _frames == 0)
 			{
 				if(m_playing)
-					add(_block, 0, {0xfc}, 1);
+					_emit(Event{0, 1, {0xfc}});
 				m_playing = false;
 				return;
 			}
@@ -57,12 +47,12 @@ namespace g1app
 			if(!m_playing)
 			{
 				if(_ppq < 1e-6)
-					add(_block, 0, {0xfa}, 1);
+					_emit(Event{0, 1, {0xfa}});
 				else
 				{
 					const auto sixteenth = static_cast<uint32_t>(std::floor(_ppq * 4.0 + 1e-6)) & 0x3fff;
-					add(_block, 0, {0xf2, static_cast<uint8_t>(sixteenth & 0x7f), static_cast<uint8_t>(sixteenth >> 7)}, 3);
-					add(_block, 0, {0xfb}, 1);
+					_emit(Event{0, 3, {0xf2, static_cast<uint8_t>(sixteenth & 0x7f), static_cast<uint8_t>(sixteenth >> 7)}});
+					_emit(Event{0, 1, {0xfb}});
 				}
 				m_nextTick = static_cast<int64_t>(std::ceil(first - 1e-6));
 				m_playing = true;
@@ -79,8 +69,7 @@ namespace g1app
 				const double at = std::round((static_cast<double>(m_nextTick) - first) / ticksPerFrame);
 				if(at >= static_cast<double>(_frames))
 					break;
-				if(!add(_block, static_cast<uint32_t>(std::fmax(at, 0.0)), {0xf8}, 1))
-					break;
+				_emit(Event{static_cast<uint32_t>(std::fmax(at, 0.0)), 1, {0xf8}});
 				++m_nextTick;
 			}
 		}
@@ -88,18 +77,6 @@ namespace g1app
 		bool playing() const { return m_playing; }
 
 	private:
-		static bool add(Block& _block, const uint32_t _offset, const std::array<uint8_t, 3>& _bytes, const uint8_t _size)
-		{
-			if(_block.count == MaxEvents)
-				return false;
-			auto& e = _block.events[_block.count++];
-			e.offset = _offset;
-			e.size = _size;
-			for(size_t i = 0; i < 3; ++i)
-				e.bytes[i] = _bytes[i];
-			return true;
-		}
-
 		bool m_playing = false;
 		int64_t m_nextTick = 0;
 	};

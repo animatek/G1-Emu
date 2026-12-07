@@ -4,6 +4,7 @@
 #include "hostconfig.h"
 #include "slotkeeper.h"
 #include "filelock.h"
+#include "pcsysex.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -13,6 +14,8 @@
 
 namespace g1app
 {
+	using pcsysex::frame;
+
 	namespace
 	{
 		constexpr uint64_t g_ms = g1::g_ucClock / 1000;
@@ -50,18 +53,6 @@ namespace g1app
 			return {_flash.begin() + static_cast<long>(Engine::OsBytes), _flash.end()};
 		}
 
-		std::vector<uint8_t> frame(const uint8_t _cc, const uint8_t _slot, const std::vector<uint8_t>& _payload)
-		{
-			std::vector<uint8_t> m = {0xf0, 0x33, static_cast<uint8_t>(((_cc & 0x1f) << 2) | (_slot & 3)), 0x06};
-			m.insert(m.end(), _payload.begin(), _payload.end());
-			uint32_t sum = 0;
-			for(const auto b : m)
-				sum += b;
-			m.push_back(static_cast<uint8_t>(sum & 0x7f));
-			m.push_back(0xf7);
-			return m;
-		}
-
 		// Runs the G1 for _ms, keeping what it says on the PC Port.
 		void run(Engine& _e, const uint64_t _ms, std::vector<uint8_t>& _seen)
 		{
@@ -83,8 +74,76 @@ namespace g1app
 		{
 			for(size_t k = 0; k + 5 < _b.size(); ++k)
 				if(_b[k] == 0xf0 && _b[k + 1] == 0x33 && (_b[k + 2] >> 2) == _cc && (_type < 0 || _b[k + 5] == _type))
-					return true;
+					return std::find(_b.begin() + static_cast<std::ptrdiff_t>(k + 6), _b.end(), uint8_t{0xf7}) != _b.end();
 			return false;
+		}
+
+		bool settleKeeper(Engine& _engine, SlotKeeper& _keeper)
+		{
+			auto& mc = _engine.mc();
+			const auto now = [&] { return mc.ucCycles() / g_ms; };
+			const auto deadline = now() + 15000;
+			std::vector<uint8_t> tx, rx, unused;
+			while(!_keeper.settled() && now() < deadline)
+			{
+				tx.clear();
+				_keeper.tick(now(), tx);
+				if(!tx.empty())
+					mc.getPcPort().receive(tx);
+				rx.clear();
+				run(_engine, 10, rx);
+				unused.clear();
+				_keeper.g1Sent(rx, now(), unused);
+			}
+			return _keeper.settled();
+		}
+
+		std::vector<std::vector<uint8_t>> readStoredPatch(Engine& _engine, SlotKeeper& _keeper, const SharedBanks::Store& _s)
+		{
+			auto& mc = _engine.mc();
+			// Open the bank and confirm that the position still contains a patch. The rack update
+			// can refuse LoadPatch on a fresh boot until the bank has been queried.
+			std::vector<uint8_t> reply;
+			mc.getPcPort().receive(frame(0x17, 0, {0x41, 0x14, _s.bank, _s.position}));
+			run(_engine, 500, reply);
+			reply.clear();
+			mc.getPcPort().receive(frame(0x17, 0, {0x41, 0x17, _s.bank, _s.position}));
+			bool found = false, done = false;
+			for(int t = 0; t < 15000 && !done; t += 10)
+			{
+				run(_engine, 10, reply);
+				pcsysex::forEachMessage(reply, [&](const std::vector<uint8_t>& _m)
+				{
+					if(!pcsysex::isClavia(_m))
+						return;
+					const auto cc = pcsysex::ccOf(_m);
+					if(cc == 0x16 && _m.size() >= 11 && _m[5] == 0x18 && _m[6] == 4 && _m[7] == _s.bank && _m[8] == _s.position)
+						done = true;	// empty
+					if(!pcsysex::isPacket(cc))
+						return;
+					if(!found && _m.size() >= 12)
+					{
+						const auto marker = pcsysex::unpack7({_m.begin() + 5, _m.begin() + 10});
+						found = marker[0] == 0x18 && marker[1] == 2 && marker[2] == _s.bank && marker[3] == _s.position;
+					}
+					if(found && (cc & 2))
+						done = true;
+				});
+			}
+			if(!found || !done)
+				return {};
+
+			const auto load = frame(0x17, 0, {0x41, 0x0a, 0, _s.bank, _s.position});
+			_keeper.editorSent(load, mc.ucCycles() / g_ms);
+			mc.getPcPort().receive(load);
+			reply.clear();
+			for(int t = 0; t < 3000 && !hasMessage(reply, 0x16); t += 10)
+				run(_engine, 10, reply);
+			std::vector<uint8_t> unused;
+			_keeper.g1Sent(reply, mc.ucCycles() / g_ms, unused);
+			if(!hasMessage(reply, 0x16, 0x38) || !settleKeeper(_engine, _keeper))
+				return {};
+			return _keeper.slots()[0].sections;
 		}
 	}
 
@@ -171,10 +230,30 @@ namespace g1app
 	}
 
 	bool SharedBanks::replay(const std::vector<uint8_t>& _rom, const std::vector<uint8_t>& _os, const uint32_t _dspCount,
-		const std::vector<Store>& _stores, std::string& _note)
+		const std::vector<uint8_t>& _flash, const std::vector<Store>& _stores, std::string& _note)
 	{
 		if(_stores.empty())
 			return true;
+		std::vector<std::vector<std::vector<uint8_t>>> patches;
+		{
+			Engine source(_rom, _os, _dspCount, true);
+			SlotKeeper reader;
+			reader.setSlotCount(1);
+			if(!source.loadFlash(_flash))
+			{
+				_note = "the instance's flash snapshot could not be opened to read its stores";
+				return false;
+			}
+			std::vector<uint8_t> boot;
+			run(source, 5000, boot);
+			if(!settleKeeper(source, reader))
+			{
+				_note = "the G1 reading the instance's flash snapshot did not start";
+				return false;
+			}
+			for(const auto& store : _stores)
+				patches.push_back(readStoredPatch(source, reader, store));
+		}
 		FileLock lock(m_path + ".lock");
 		std::vector<uint8_t> file;
 		if(!lock.locked() || !readFile(m_path, file))
@@ -207,15 +286,16 @@ namespace g1app
 		run(engine, 500, seen);
 		int stored = 0;
 		std::string failed;
-		for(const auto& s : _stores)
+		for(size_t i = 0; i < _stores.size(); ++i)
 		{
-			if(s.sections.empty())
+			const auto& s = _stores[i];
+			if(patches[i].empty())
 			{
-				failed += " " + std::to_string(s.bank + 1) + ":" + std::to_string(s.position + 1) + " (slot unknown)";
+				failed += " " + std::to_string(s.bank + 1) + ":" + std::to_string(s.position + 1) + " (could not read bank position)";
 				continue;
 			}
 			bool ok = true;
-			for(const auto& p : SlotKeeper::uploadMessages(s.sections, 0))
+			for(const auto& p : SlotKeeper::uploadMessages(patches[i], 0))
 			{
 				seen.clear();
 				mc.getPcPort().receive(p);
@@ -225,7 +305,11 @@ namespace g1app
 					run(engine, 10, seen);
 					waited += 10;
 				}
-				ok = ok && waited < 4000;
+				if(!hasMessage(seen, 0x16, 0x36) && !hasMessage(seen, 0x16, 0x7f))
+				{
+					ok = false;
+					break;
+				}
 			}
 			if(!ok)
 			{
@@ -248,6 +332,11 @@ namespace g1app
 			else
 				failed += " " + std::to_string(s.bank + 1) + ":" + std::to_string(s.position + 1) + " (refused)";
 		}
+		if(stored == 0)
+		{
+			_note = "no stores put into the shared memory:" + failed;
+			return false;
+		}
 		auto out = file;
 		const auto& d = mc.getFlash().data();
 		std::copy(d.begin() + static_cast<long>(Engine::OsBytes), d.end(), out.begin() + static_cast<long>(Engine::OsBytes));
@@ -259,15 +348,5 @@ namespace g1app
 		_note = std::to_string(stored) + " of " + std::to_string(_stores.size()) + " stores put into the shared memory"
 			+ (failed.empty() ? std::string() : ", not:" + failed);
 		return failed.empty();
-	}
-
-	bool SharedBanks::parseStore(const std::vector<uint8_t>& _m, uint8_t& _slot, uint8_t& _bank, uint8_t& _position)
-	{
-		if(_m.size() < 11 || _m[0] != 0xf0 || _m[1] != 0x33 || (_m[2] >> 2) != 0x17 || _m[4] != 0x41 || _m[5] != 0x0b)
-			return false;
-		_slot = _m[6] & 3;
-		_bank = _m[7];
-		_position = _m[8];
-		return true;
 	}
 }

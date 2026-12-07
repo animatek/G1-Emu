@@ -378,14 +378,7 @@ namespace g1plugin
 		g1app::logEvent("plugin end: instance " + std::to_string(m_instance));
 		{
 			std::lock_guard<std::mutex> lock(m_lifecycle);
-			// What was stored in the last moments goes into the shared memory before the G1 goes.
-			if(m_engine && m_flashPending)
-				startSync(true);
-		}
-		joinSync();
-		{
-			std::lock_guard<std::mutex> lock(m_lifecycle);
-			m_runner.reset();
+			stopAndSync();
 			m_engine.reset();
 		}
 		m_pcPort.reset();
@@ -508,12 +501,9 @@ namespace g1plugin
 
 	void Processor::createEngine(const juce::MemoryBlock* _state)
 	{
-		m_runner.reset();
 		// What the old G1 stored last goes into the shared memory, and that finishes before the new
 		// one reads it.
-		if(m_engine && m_flashPending)
-			startSync(true);
-		joinSync();
+		stopAndSync();
 		m_engine.reset();
 		m_keeper.reset();
 		m_flashPending = false;
@@ -720,7 +710,6 @@ namespace g1plugin
 			m_rate = _rate;
 			m_maxBlock = std::max(_maxBlock, 1);
 			m_prepared = true;
-			m_inputs.setSize(2, m_maxBlock);
 			if(!m_engine)
 				createEngine(m_haveState ? &m_state : nullptr);
 			latency = startRunner();
@@ -763,16 +752,16 @@ namespace g1plugin
 			return;
 		}
 
-		// Inputs and outputs share the buffer's channels: the inputs are copied out first.
+		// Runner copies the inputs of each slice into its bridge before pulling any output into
+		// that slice. The host can alias input and output and exceed its announced block size.
 		const float* ins[2] = {};
 		size_t numIns = 0;
-		if(auto* bus = getBus(true, 0); bus && bus->isEnabled() && frames <= m_inputs.getNumSamples())
+		if(auto* bus = getBus(true, 0); bus && bus->isEnabled())
 		{
 			const auto in = getBusBuffer(_buffer, true, 0);
 			for(int c = 0; c < 2 && c < in.getNumChannels(); ++c)
 			{
-				m_inputs.copyFrom(c, 0, in, c, 0, frames);
-				ins[c] = m_inputs.getReadPointer(c);
+				ins[c] = in.getReadPointer(c);
 				numIns = static_cast<size_t>(c) + 1;
 			}
 		}
@@ -786,22 +775,17 @@ namespace g1plugin
 		// is made here, and goes in with the track's MIDI in frame order (the runner's queue is
 		// first in, first out). While the transport gives one, the track's own clock, start, stop
 		// and song position are left out, so the G1 never gets two clocks.
-		bool transport = false;
+		bool transport = false, playing = false;
+		double tempo = 0.0, ppqAtStart = 0.0;
 		if(auto* head = getPlayHead())
 			if(const auto pos = head->getPosition())
 				if(const auto bpm = pos->getBpm(), ppq = pos->getPpqPosition(); bpm && ppq)
 				{
 					transport = true;
-					m_hostClock.process(pos->getIsPlaying(), *bpm, *ppq, static_cast<uint32_t>(frames), m_rate, m_clockBlock);
+					playing = pos->getIsPlaying();
+					tempo = *bpm;
+					ppqAtStart = *ppq;
 				}
-		if(!transport)
-			m_hostClock.process(false, 0, 0, static_cast<uint32_t>(frames), m_rate, m_clockBlock);	// a Stop if it was playing
-		size_t clockAt = 0;
-		const auto clockUpTo = [&](const uint32_t _offset)
-		{
-			for(; clockAt < m_clockBlock.count && m_clockBlock.events[clockAt].offset <= _offset; ++clockAt)
-				runner->queueMidi(m_clockBlock.events[clockAt].offset, m_clockBlock.events[clockAt].bytes, m_clockBlock.events[clockAt].size);
-		};
 
 		// A project's state going back in is moved on here too (restoreStep), never waiting for the
 		// lock: the timer has it, or the message thread is busy, and the next block tries again.
@@ -809,23 +793,23 @@ namespace g1plugin
 			if(std::unique_lock<std::mutex> lifecycle(m_lifecycle, std::try_to_lock); lifecycle)
 				restoreStep();
 		const bool restoring = m_restoring.load(std::memory_order_relaxed);
-		for(const auto m : _midi)
+		const auto queueTrackEvent = [&](const auto& m, const int _offset)
 		{
-			if(transport && m.numBytes > 0 && (m.data[0] == 0xf8 || m.data[0] == 0xfa || m.data[0] == 0xfb || m.data[0] == 0xfc || m.data[0] == 0xf2))
-				continue;
-			if(restoring && m.numBytes > 0 && ((m.data[0] & 0xf0) == 0x80 || (m.data[0] & 0xf0) == 0x90)
+			if(m.numBytes <= 0)
+				return;
+			if(transport && (m.data[0] == 0xf8 || m.data[0] == 0xfa || m.data[0] == 0xfb || m.data[0] == 0xfc || m.data[0] == 0xf2))
+				return;
+			if(restoring && ((m.data[0] & 0xf0) == 0x80 || (m.data[0] & 0xf0) == 0x90)
 				&& !(m_openChannels.load(std::memory_order_relaxed) & (1u << (m.data[0] & 0x0f))))
-				continue;	// no notes while a project's state goes back in (m_restoring), but on a slot already back
-			clockUpTo(static_cast<uint32_t>(std::max(m.samplePosition, 0)));
-			runner->queueMidi(static_cast<uint32_t>(m.samplePosition), m.data, static_cast<size_t>(m.numBytes));
+				return;	// no notes while a project's state goes back in (m_restoring), but on a slot already back
+			runner->queueMidi(static_cast<uint32_t>(_offset), m.data, static_cast<size_t>(m.numBytes));
 			const auto status = m.data[0] & 0xf0;
 			auto& p = m_programs[static_cast<size_t>(m.data[0] & 0x0f)];
 			if(status == 0xc0 && m.numBytes >= 2)
 				p.program.store(m.data[1], std::memory_order_relaxed);
 			else if(status == 0xb0 && m.numBytes >= 3 && (m.data[1] == 0 || m.data[1] == 32))
 				(m.data[1] == 0 ? p.bankMsb : p.bankLsb).store(m.data[2], std::memory_order_relaxed);
-		}
-		clockUpTo(static_cast<uint32_t>(frames));
+		};
 
 		// Each output goes to its pair's stereo bus and to its own mono bus, whichever are on: the
 		// G1 writes into the first, and the other gets a copy.
@@ -850,7 +834,42 @@ namespace g1plugin
 			m_lastGainDb = gain;
 			runner->setGainDb(gain);
 		}
-		runner->process(outs, 4, ins, numIns, static_cast<size_t>(frames), isNonRealtime());
+		// Very large or fast blocks are split at about 240 clock ticks to leave room for track
+		// MIDI in the runner's queue. The clock comes first when events share a frame.
+		int sliceFrames = frames;
+		const double beatsPerFrame = (std::isfinite(tempo) && tempo > 0.0) ? tempo / 60.0 / m_rate : 0.0;
+		if(playing && beatsPerFrame > 0.0)
+			sliceFrames = static_cast<int>(std::clamp(10.0 / beatsPerFrame, 1.0, static_cast<double>(frames)));
+		auto track = _midi.begin();
+		for(int base = 0; base < frames;)
+		{
+			const int count = std::min(sliceFrames, frames - base);
+			const auto queueTrackBefore = [&](const int _end)
+			{
+				while(track != _midi.end() && (*track).samplePosition < _end)
+				{
+					const auto event = *track++;
+					queueTrackEvent(event, std::max(0, event.samplePosition - base));
+				}
+			};
+			m_hostClock.process(playing, tempo, ppqAtStart + base * beatsPerFrame, static_cast<uint32_t>(count), m_rate,
+				[&](const g1app::HostClock::Event& _event)
+				{
+					queueTrackBefore(base + static_cast<int>(_event.offset));
+					runner->queueMidi(_event.offset, _event.bytes, _event.size);
+				});
+			queueTrackBefore(base + count);
+
+			float* sliceOuts[4] = {};
+			const float* sliceIns[2] = {};
+			for(size_t c = 0; c < 4; ++c)
+				if(outs[c])
+					sliceOuts[c] = outs[c] + base;
+			for(size_t c = 0; c < numIns; ++c)
+				sliceIns[c] = ins[c] + base;
+			runner->process(sliceOuts, 4, sliceIns, numIns, static_cast<size_t>(count), isNonRealtime());
+			base += count;
+		}
 		// The buffer now carries what the G1's MIDI OUT sent, not the track's MIDI, which a host
 		// would otherwise get back as the plugin's output.
 		_midi.clear();
@@ -1047,20 +1066,42 @@ namespace g1plugin
 		return true;
 	}
 
-	// The flash as it is now goes into the shared memory, on a thread (a replay boots a G1 of its own,
-	// seconds of CPU). Behind (another G1 wrote since this one read it): its own banks are not written
-	// over the others', and the Stores its editor sent are stored again into the memory instead.
+	void Processor::stopAndSync()
+	{
+		m_runner.reset();
+		joinSync();
+		if(!m_engine)
+			return;
+		const auto& flash = m_engine->mc().getFlash();
+		// A Store can finish after the timer's last poll or while the previous snapshot is saving.
+		if(m_flashPending || flash.programmedBytes() + flash.erasedSectors() != m_flashWritesSeen)
+			startSync(true);
+	}
+
+	// A snapshot goes into shared memory on a thread. If another instance has written since this
+	// one read it, replay only the confirmed editor Stores from the snapshot's bank positions.
 	void Processor::startSync(const bool _wait)
 	{
 		joinSync();
 		std::vector<uint8_t> flash;
+		std::vector<g1app::SharedBanks::Store> stores;
 		{
 			std::unique_lock<std::mutex> engineLock;
 			if(m_runner)
 				engineLock = m_runner->lockEngine();
+			const auto& liveFlash = m_engine->mc().getFlash();
+			const auto writes = liveFlash.programmedBytes() + liveFlash.erasedSectors();
+			if(!_wait && writes != m_flashWritesSeen)
+			{
+				m_flashWritesSeen = writes;
+				m_flashChangedAt = juce::Time::getMillisecondCounter();
+				return;	// the OS wrote again between the timer's poll and this lock
+			}
+			m_flashWritesSeen = writes;
 			flash = m_engine->mc().getFlash().data();
+			if(m_keeper)
+				stores = m_keeper->takeStores();
 		}
-		auto stores = m_keeper ? m_keeper->takeStores() : std::vector<g1app::SharedBanks::Store>();
 		m_flashPending = false;
 		m_syncBusy = true;
 		const auto instance = m_instance;
@@ -1077,7 +1118,7 @@ namespace g1plugin
 						"with no Store from an editor to put in again (a panel store, a bank sent, a delete): not written. Load the plugin again to see the shared banks.");
 				else
 				{
-					m_shared.replay(rom, os, dsps, stores, note);
+					m_shared.replay(rom, os, dsps, flash, stores, note);
 					g1app::logEvent("shared memory: instance " + std::to_string(instance) + " was behind another G1; " + note);
 				}
 			}

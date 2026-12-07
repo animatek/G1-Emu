@@ -2,6 +2,7 @@
 //
 //   g1vst3check path/to/G1-Emu.vst3 [--slots | --settings | --window | --buffer-change | --clock packets-dir | --split-upload packets-dir]
 //   g1vst3check "path/to/G1-Emu FX.vst3" --fx packets-dir
+//   g1vst3check "path/to/G1-Emu.vst3" --store-close   (requires an empty scratch data directory)
 //
 // Two instances at once in one process, each with its own Program Change and a note, rendered
 // offline block by block and interleaved; then the first one's state goes into a third instance,
@@ -33,6 +34,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <pluginterfaces/vst/ivstcomponent.h>
+
+#include "../../app/pcsysex.h"
 
 #include <algorithm>
 #include <atomic>
@@ -283,6 +286,111 @@ namespace
 		for(const auto p : _peaks)
 			s += juce::String(db(p), 1).toStdString() + " ";
 		return s;
+	}
+
+	// With the message loop stopped, only the close/swap path can save the Store. Seed the
+	// shared flash first so the tested instance does not start with the "create file" flag set.
+	int checkStoreClose(juce::AudioPluginFormatManager& _formats, const juce::String& _path)
+	{
+		const char* home = std::getenv("HOME");
+		auto dir = home ? juce::File(home) : juce::File::getCurrentWorkingDirectory();
+		dir = dir.getChildFile(".local/share");
+#ifdef _WIN32
+		if(const char* appData = std::getenv("APPDATA"))
+			dir = juce::File(appData);
+#endif
+		if(dir.getChildFile("Animatek/G1-Emu/flash.bin").exists())
+		{
+			std::puts("FAIL: --store-close requires an empty scratch data directory");
+			return 1;
+		}
+		auto seed = load(_formats, _path);
+		if(!seed)
+			return 1;
+		drone(*seed, 8.0);
+		seed.reset();
+
+		using namespace g1app::pcsysex;
+		const auto exchange = [&](juce::AudioPluginInstance& _p, juce::StreamingSocket& _link,
+			const std::vector<uint8_t>& _frame, const auto& _reply)
+		{
+			if(_link.write(_frame.data(), static_cast<int>(_frame.size())) != static_cast<int>(_frame.size()))
+				return false;
+			std::vector<uint8_t> rx;
+			juce::AudioBuffer<float> buffer(_p.getTotalNumOutputChannels(), g_block);
+			juce::MidiBuffer midi;
+			for(int i = 0; i < 500; ++i)
+			{
+				buffer.clear();
+				midi.clear();
+				_p.processBlock(buffer, midi);
+				uint8_t bytes[512];
+				while(_link.waitUntilReady(true, 0) == 1)
+				{
+					const int n = _link.read(bytes, sizeof(bytes), false);
+					if(n <= 0)
+						break;
+					rx.insert(rx.end(), bytes, bytes + n);
+				}
+				bool answered = false;
+				forEachMessage(rx, [&](const std::vector<uint8_t>& _msg)
+				{
+					if(isClavia(_msg) && _reply(_msg))
+						answered = true;
+				});
+				if(answered)
+					return true;
+			}
+			return false;
+		};
+
+		for(const bool swap : {false, true})
+		{
+			const uint8_t position = swap ? 97 : 98;
+			const auto ports = linkPortsTaken();
+			auto writer = load(_formats, _path);
+			juce::StreamingSocket link;
+			if(!writer || !connectToNewLink(link, ports))
+				return 1;
+			drone(*writer, 8.0);
+			writer->prepareToPlay(g_rate, g_block);
+			juce::MemoryBlock state;
+			if(swap)
+				writer->getStateInformation(state);
+			for(const auto& packet : simpleOscUpload())
+				if(!exchange(*writer, link, packet, [](const auto& m) { return ccOf(m) == 0x16 && (m[5] == 0x36 || m[5] == 0x7f); }))
+					return 1;
+			if(!exchange(*writer, link, frame(0x17, 0, {0x41, 0x0b, 0, 0, position}),
+				[position](const auto& m) { return m.size() > 13 && ccOf(m) == 0x16 && m[5] == 0x13 && m[12] == position; }))
+				return 1;
+			// setStateInformation on the message thread replaces the engine immediately.
+			if(swap)
+				writer->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+			else
+				writer.reset();
+			link.close();
+
+			const auto readerPorts = linkPortsTaken();
+			auto reader = load(_formats, _path);
+			juce::StreamingSocket readerLink;
+			if(!reader || !connectToNewLink(readerLink, readerPorts))
+				return 1;
+			drone(*reader, 8.0);
+			reader->prepareToPlay(g_rate, g_block);
+			const bool saved = exchange(*reader, readerLink, frame(0x17, 0, {0x41, 0x17, 0, position}), [position](const auto& m)
+			{
+				if(!isPacket(ccOf(m)) || m.size() < 7)
+					return false;
+				const auto raw = unpack7({m.begin() + 5, m.end() - 2});
+				const std::string name = "SimpleOSC";
+				return raw.size() >= 4 + name.size() && raw[0] == 0x18 && raw[1] == 2 && raw[2] == 0
+					&& raw[3] == position && std::equal(name.begin(), name.end(), raw.begin() + 4);
+			});
+			std::printf("Store survives immediate %s: %s\n", swap ? "engine swap" : "close", saved ? "yes" : "FAILED");
+			if(!saved)
+				return 1;
+		}
+		return 0;
 	}
 
 	// Issue #25 (--slots), in a process of its own: within one process JUCE does not make the
@@ -1413,6 +1521,8 @@ int main(int _argc, char** _argv)
 		std::printf("%s\n", failed ? "FAILED" : "all good");
 		return failed;
 	}
+	if(_argc > 2 && juce::String(_argv[2]) == "--store-close")
+		return checkStoreClose(formats, path);
 	if(_argc > 3 && juce::String(_argv[2]) == "--clock")
 	{
 		failed = checkClock(formats, path, juce::File(juce::String(_argv[3])));

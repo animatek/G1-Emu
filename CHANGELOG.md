@@ -7,7 +7,18 @@ Older entries cite their commit by hand.
 
 ## 2026-12-07
 
+- [Core] Codex: **bind DSP job claims and completion to the same generation.** The DSP check simulates a worker paused across a CPU fallback and relaunch. Regular and Expanded each match all 10 golden WAVs byte for byte in threaded and serial mode.
+- [Window] Codex: **keep the knob at its ADC position across same-slot patch loads with Knob Follows Patch off.** Track the OS's patch ID changes separately from parameter edits. Checked in the headless panel logic and with actual slot loads and parameter edits on the factory and updated rack OS.
+- [Plugin] Codex: **flush flash writes on close and before an engine swap, including writes the timer has yet to see.** The VST3 host check confirms the Store survives both paths with no timer dispatch between the Store and teardown.
+- [Plugin] Codex: **replay confirmed Stores from their flash bank positions when another instance wrote the shared memory.** Tested in the shared-bank check by replacing the live slot after the Store and reading the stored patch from a third instance. The Micro test also verifies that a refused Store is excluded.
+- [Plugin] Codex: **carry FX input through callbacks larger than the announced size.** The runner copies slices into its input ring before writing aliased output. A direct FX processor check with AudioIn gave the same pulse peak in a 2,048-frame callback as in four 512-frame callbacks.
+- [Plugin] Codex: **stream host MIDI clock into the track's MIDI in frame order.** The clock test verifies all 546 ticks at 999 BPM across consecutive 32,768-frame blocks and matches the smaller-block timeline.
+
 - [Plugin] Claude: **the Presets page's Load .pch no longer stalls 30 s and fails with error 6 on patches of several packets** (#95). The keeper is told of the presets link's packets as an editor's upload, and the runner's gate on an editor's upload then held the presets link's own second packet back until `EditorUploadMs` (30 s) lapsed, when the OS dropped the half upload. `app/plugin/runner.cpp`: while the presets link uploads, the keeper's editor-upload gate does not hold it, and the settings link keeps quiet until it ends; the keeper's own restore still holds both. Diagnosis by GitHubberGeko in the issue, and the same fix as his PR #96 (Invexis), which he had checked in Ableton Live 12 on an M1 Mac; this commit carries it with a test. New `g1runnertest --presets-upload DIR` (packets from `g1patchtest ... --dump-packets DIR`): a 7-packet patch through the runner with the keeper and the settings link beside it loads in 0.2 s; without the fix it was still waiting after 40 s. Checked: Release build, `g1runnertest`, `g1slotkeepertest` and `g1pchtest` pass.
+
+## 2026-11-30
+
+- [Fix] Claude: **a knob moves when a MIDI CC (or an editor) moves its parameter, even with "Knob Follows Patch" off** (#93). `app/gui/Panel.*` only. Off, a knob showed only where it was last turned, so a controller's CC changed the sound and the display while the knob stood still. Now a value change that its position does not give, while the knob stood still, turns it to the value; turning it, or the knob moving another parameter, brings back its own position, and another patch still leaves it where it was, as on the hardware. Checked: Release build, all 23 G1 tests.
 
 ## 2026-11-26
 

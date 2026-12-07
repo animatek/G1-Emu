@@ -3,8 +3,8 @@
 // In a scratch file: a first G1 makes the memory. Two G1s, A and B, start from it, as two plugin
 // instances do. A stores SimpleOSC into bank 1, position 1, and syncs: written, since the file still
 // holds what A read. B then stores another patch ("SecondOSC") into position 2 and syncs: behind,
-// since A wrote since, so nothing of B's is written over A's; B's store is replayed into the file by
-// a G1 of its own. A new G1 started from the file must have both patches, and the OS's storage must
+// since A wrote since. B replaces the live slot, then replays its completed Store from its flash
+// snapshot. A new G1 started from the file must have both stored patches, and the OS's storage must
 // boot without being formatted again.
 // With G1_MODEL=micro the same on the Micro. Exit code 77 (skipped) without a ROM, 1 on failure.
 
@@ -14,6 +14,7 @@
 #include "romfinder.h"
 #include "sharedbanks.h"
 #include "slotkeeper.h"
+#include "g1Lib/g1knobs.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -88,8 +89,7 @@ namespace
 		return false;
 	}
 
-	// Upload into slot A and store into bank 1, _position, as an editor does.
-	void store(g1app::Engine& _e, const std::vector<std::vector<uint8_t>>& _patch, const uint8_t _position)
+	void upload(g1app::Engine& _e, const std::vector<std::vector<uint8_t>>& _patch)
 	{
 		auto& mc = _e.mc();
 		for(const auto& p : g1app::SlotKeeper::uploadMessages(_patch, 0))
@@ -99,8 +99,20 @@ namespace
 			for(int t = 0; t < 4000 && !acked(seen); t += 10)
 				run(_e, 10, &seen);
 		}
-		mc.getPcPort().receive(frame(0x17, 0, {0x41, 0x0b, 0x00, 0x00, _position}));
-		run(_e, 1500);
+	}
+
+	void store(g1app::Engine& _e, g1app::SlotKeeper& _keeper, const uint8_t _bank, const uint8_t _position)
+	{
+		auto& mc = _e.mc();
+		const auto command = frame(0x17, 0, {0x41, 0x0b, 0x00, _bank, _position});
+		_keeper.editorSent(command, mc.ucCycles() / g_ms);
+		mc.getPcPort().receive(command);
+		for(int t = 0; t < 1000; t += 10)
+		{
+			std::vector<uint8_t> seen;
+			run(_e, 10, &seen);
+			_keeper.observeStoreReplies(seen, mc.ucCycles() / g_ms);
+		}
 	}
 
 	std::string bank1(g1app::Engine& _e)
@@ -182,18 +194,23 @@ int main()
 	check(a.mc().getFlash().erasedSectors() == 0 && b.mc().getFlash().erasedSectors() == 0, "neither formats it again");
 
 	const auto first = patchNamed("SimpleOSC"), second = patchNamed("SecondOSC");
-	store(a, first, 0);
+	g1app::SlotKeeper keeperA, keeperB;
+	upload(a, first);
+	store(a, keeperA, 0, 0);
 	auto s = sa.sync(a.mc().getFlash().data(), false, note);
 	check(s == g1app::SharedBanks::Sync::Written, std::string("A stores into 1:1 and syncs: ") + syncName(s));
 
-	store(b, second, 1);
+	upload(b, second);
+	store(b, keeperB, 0, 1);
+	if(micro)
+		store(b, keeperB, 1, 0);	// the Micro refuses every bank after the first
+	upload(b, patchNamed("ReplacedSlot"));
+	check(bank1(b).find("SecondOSC") != std::string::npos, "B's flash still has SecondOSC after the slot was replaced");
+	const auto stores = keeperB.takeStores();
+	check(stores.size() == 1 && stores[0].bank == 0 && stores[0].position == 1, "only the completed Store is selected for replay");
 	s = sb.sync(b.mc().getFlash().data(), false, note);
 	check(s == g1app::SharedBanks::Sync::Behind, std::string("B stores into 1:2 and syncs: ") + syncName(s) + " (A wrote since)");
-	g1app::SharedBanks::Store record;
-	record.bank = 0;
-	record.position = 1;
-	record.sections = second;
-	const bool replayed = sb.replay(rom, os, dsps, {record}, note);
+	const bool replayed = sb.replay(rom, os, dsps, b.mc().getFlash().data(), stores, note);
 	std::printf("     replay: %s\n", note.c_str());
 	check(replayed, "B's store is replayed into the shared memory");
 
@@ -206,6 +223,30 @@ int main()
 	const auto list = bank1(c);
 	check(list.find("SimpleOSC") != std::string::npos, "bank 1 has A's SimpleOSC");
 	check(list.find("SecondOSC") != std::string::npos, "bank 1 has B's SecondOSC");
+	check(list.find("ReplacedSlot") == std::string::npos, "the newer live slot was not replayed");
+
+	if(!micro)
+	{
+		// The panel needs to distinguish two loads of the same knob assignment from a live edit.
+		auto& mc = c.mc();
+		g1::KnobMap knobs(mc);
+		const auto load = [&](const uint8_t _position)
+		{
+			mc.getPcPort().receive(frame(0x17, 0, {0x41, 0x0a, 0, 0, _position}));
+			run(c, 500);
+			return knobs.read(0);
+		};
+		const auto firstKnob = load(0), secondKnob = load(1);
+		check(firstKnob.assigned && secondKnob.assigned && firstKnob.patchGeneration != secondKnob.patchGeneration,
+			"loading another patch into the same slot advances its knob's patch generation");
+		const auto pid = mc.read8(0x1c578c + knobs.osShift());
+		const uint8_t value = secondKnob.value == 36 ? 48 : 36;
+		mc.getPcPort().receive(frame(0x13, 0, {pid, 0x40, secondKnob.section, secondKnob.module, secondKnob.param, value}));
+		run(c, 250);
+		const auto liveKnob = knobs.read(0);
+		check(liveKnob.value == value && liveKnob.patchGeneration == secondKnob.patchGeneration,
+			"a live parameter edit changes the value within the same patch generation");
+	}
 
 	std::error_code ec;
 	std::filesystem::remove_all(dir, ec);
