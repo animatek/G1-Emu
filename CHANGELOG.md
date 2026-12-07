@@ -7,6 +7,8 @@ Older entries cite their commit by hand.
 
 ## 2026-12-07
 
+- [Release] Claude: **alpha.32's notes name the panel buttons for G1-Mods' randoms** (Random +/-, 1-4, variations kept in the project; in main since 2026-11-21, not in alpha.31). Javier: release now, without waiting for #81/#95 to be confirmed.
+- [Release] Claude: **v0.1.0-alpha.32**: release notes in `docs/release-notes.md` (#95 with credit to Invexis, #93, the Micro's memory growth, Stores on close and with two instances, and the review's fixes). Checked: all 22 G1 tests, golden WAVs byte-identical (10 Regular, 10 Expanded), `upload-e2e.sh` 4/4 and 7/7 ACKs, module battery as the reference (62/19/11/17), `g1vst3check --slots` and `--buffer-change`; the plain check fails here the same way alpha.31 does (PC Ports, silence, restore), not a regression. No DAW test.
 - [CI] Claude: **the macOS build runs on `macos-15` instead of `macos-latest`.** Since 2026-12-03 every macOS job waited 15 minutes for a runner and was cancelled (no steps, no runner), so no Mac package was built; NME's `macos-15` jobs got one on 2026-12-06. Checked: by the CI run of this commit.
 - [Core] Codex: **bind DSP job claims and completion to the same generation.** The DSP check simulates a worker paused across a CPU fallback and relaunch. Regular and Expanded each match all 10 golden WAVs byte for byte in threaded and serial mode.
 - [Window] Codex: **keep the knob at its ADC position across same-slot patch loads with Knob Follows Patch off.** Track the OS's patch ID changes separately from parameter edits. Checked in the headless panel logic and with actual slot loads and parameter edits on the factory and updated rack OS.

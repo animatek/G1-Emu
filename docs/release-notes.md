@@ -1,43 +1,56 @@
-# G1-Emu v0.1.0-alpha.31
+# G1-Emu v0.1.0-alpha.32
 
-**For Mac users, and the Micro's knobs in the DAW.** A fix for the dropouts on Apple Silicon that
-needs your testing, the Micro's knobs as automation, and smaller things you asked for. Please use it
-with **Animatek NME 0.27** or later.
+**Fixes, most of them found by you, and buttons for G1-Mods' randoms.** Load .pch works with big patches again, Stores are safer when
+you close a project, the Micro no longer grows in memory, and a review of the whole code fixed a few
+rare problems before anyone ran into them. Please use it with **Animatek NME 0.29** or later.
 
-**macOS: the plugin's threads join the DAW's audio work (#81, #85), please test.** On Apple Silicon,
-macOS puts the threads a plugin starts on its own onto the efficiency cores whenever the DAW looks
-idle, and the DAW then waits for audio that comes late: dropouts with the load well below 100 %, in
-the plugin and not in the standalone, worse on macOS 27. The emulator's threads now join the DAW's
-audio workgroup, the same fix Gearmulator made for its plugins. We could not try it on a Mac
-ourselves, so tell us whether the dropouts, and the uploads rejected with "Unfinished bubble"
-(code 6), are gone. Nothing changes on Windows and Linux.
+**Buttons for G1-Mods' randoms and variations.** With the G1-Mods OS built with the panel functions
+(the web builder's step 3), the window has buttons and keys for them: **Random +** (key R) and
+**Random -** (key Z) walk through the active slot's randoms, Random 0 being the patch as it was, and
+**1-4** recall a variation (Ctrl + 1-4 store one). They do what Assign and the navigator keys do on a
+real G1's panel. In the plugin, the variations are saved in the project and come back when it is
+opened again. With Clavia's OS nothing changes.
 
-**G1-Emu Micro: its knobs are automation parameters (#91).** Knob 1-3 and Master Volume are the
-Micro's own knobs, both ways: what you turn on the Micro's box reaches the DAW, and the DAW's
-automation turns the Micro's knobs. Knob 4-18 still show up but do nothing on a Micro, which has only
-three.
+**Load .pch on the Presets page works with big patches (#95).** A patch of more than one packet
+stalled for 30 s at "Sending the patch to the synth...", with the load at 99 % and dropouts, and the
+synth ended with "Error (1)". The plugin's own loader was blocking itself after the first packet.
+Now it loads at once. Thanks to **Invexis (@GitHubberGeko)**, who found the cause and sent the same
+fix in #96.
 
-**A new instance keeps the last output level (#88).** Set the level once (on the Settings card or from
-the DAW) and the next instance you add starts there instead of at 48 dB. A project's own level still
-wins.
+**"Upload rejected (code 6, Unfinished bubble)" when sending from NME (#81).** Also found by
+@GitHubberGeko: when you had just changed slots, NME could send a message in the middle of an upload,
+and the G1 threw it away. That one was in NME, not in G1-Emu: it is fixed in NME's next release.
 
-**A MIDI keyboard in the standalone (#84).** Settings has a **MIDI keyboard** row: pick your keyboard
-and it plays the G1 at once, next to NME, and it is opened again on the next start.
+**Your Stores are safer.**
+- A Store made just before closing the plugin, or just before a project reloads it, could be lost:
+  the plugin now writes it to the shared memory first.
+- With two instances open, a Store from the one that was behind could put a different patch at that
+  bank position (the one in the slot at that moment). It now writes back exactly what was stored.
 
-**OCT SHIFT off looks off (#92).** With Octave Shift Disabled (the default since alpha.24) the OCT SHIFT
-keys are now drawn in grey, and hovering them says how to turn them on (right-click, or the Synth
-Settings page).
+**The knobs and Knob Follows Patch (#93).** With Knob Follows Patch off, a knob now moves when a MIDI
+CC or the editor changes its parameter, and still stays where it was when you load another patch
+into the slot, as on the hardware.
 
-**README:** the Micro Modular model needs the rack ROM too: the Micro's OS starts on the rack's boot ROM.
+**The Micro no longer grows in memory.** G1-Emu Micro took about 120 MB more every hour it ran (its
+knobs are read through a part of the chip that kept everything it was sent). It now stays flat.
+From joelanders' gearmulator-md-mm, along with a fix to the DSP's code generator.
 
-Your ROM, banks and settings are kept.
+**Rare problems fixed before anyone saw them** (from a review of the whole code):
+- a race between the DSP threads that could, in theory, leave the emulator waiting for ever;
+- G1-Emu FX lost its input when the DAW sent a block bigger than it announced;
+- at very high tempos with very large blocks (offline renders), some MIDI clock ticks were lost;
+- very large audio blocks (32,768 frames) overflowed a buffer.
+
+The sound is the same as alpha.31, bit for bit, on the Regular and the Expanded. Your ROM, banks and
+settings are kept.
 
 ## Please test
 
-- **On a Mac with Apple Silicon (#81, #85):** play a project with G1-Emu for a few minutes and send
-  patches from NME. Any dropouts? Any upload rejected? G1-Emu FX on an audio track while you add
-  modules: does it keep working?
-- **G1-Emu Micro in your DAW:** do Knob 1-3 and Master Volume record and play back as automation?
+- **Load .pch** with your biggest patches, in the plugin's Presets page.
+- **Two instances** in one project: Store in each, close the project, open it again, and check the
+  banks.
+- **On a Mac with Apple Silicon:** play a project for a few minutes and send patches from NME. Any
+  dropouts? Any upload rejected?
 
 If something breaks up, stays silent or is rejected, attach the log (`%APPDATA%\Animatek\G1-Emu\g1-emu.log`
 on Windows, `~/.local/share/Animatek/G1-Emu/g1-emu.log` on Linux and macOS), with your CPU and DAW.
