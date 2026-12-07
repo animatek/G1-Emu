@@ -44,8 +44,10 @@ jobs:
           # Universal, and with a deployment target set by hand: CMake otherwise inherits the
           # runner's own macOS (26 today), and the binary then refuses to start on anything
           # older — Ventura included, Apple Silicon or not. 11.0 is the floor for arm64.
+          # Pinned: since 2026-12-03 the macos-latest jobs waited 15 min for a runner and were
+          # cancelled, while NME's macos-15 jobs ran.
           - name: macOS
-            os: macos-latest
+            os: macos-15
             backend: juce
             artifact: macos-universal
             # Quoted: the semicolon would otherwise end the command in the shell.

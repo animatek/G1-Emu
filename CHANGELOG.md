@@ -7,6 +7,7 @@ Older entries cite their commit by hand.
 
 ## 2026-12-07
 
+- [CI] Claude: **the macOS build runs on `macos-15` instead of `macos-latest`.** Since 2026-12-03 every macOS job waited 15 minutes for a runner and was cancelled (no steps, no runner), so no Mac package was built; NME's `macos-15` jobs got one on 2026-12-06. Checked: by the CI run of this commit.
 - [Core] Codex: **bind DSP job claims and completion to the same generation.** The DSP check simulates a worker paused across a CPU fallback and relaunch. Regular and Expanded each match all 10 golden WAVs byte for byte in threaded and serial mode.
 - [Window] Codex: **keep the knob at its ADC position across same-slot patch loads with Knob Follows Patch off.** Track the OS's patch ID changes separately from parameter edits. Checked in the headless panel logic and with actual slot loads and parameter edits on the factory and updated rack OS.
 - [Plugin] Codex: **flush flash writes on close and before an engine swap, including writes the timer has yet to see.** The VST3 host check confirms the Store survives both paths with no timer dispatch between the Store and teardown.
