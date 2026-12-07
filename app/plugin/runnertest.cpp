@@ -23,6 +23,10 @@
 
 #include "runner.h"
 
+#include "presetslink.h"
+#include "slotkeeper.h"
+#include "synthsettings.h"
+
 #include "hostconfig.h"
 #include "romfinder.h"
 
@@ -207,6 +211,59 @@ namespace
 				return i;
 		return 0;
 	}
+
+	// --presets-upload DIR: the Presets page's Load .pch through the runner, with the keeper and the
+	// settings link beside it as in the plugin. DIR holds packet-NN.syx for slot A (g1patchtest
+	// ... --dump-packets DIR). The keeper hears the presets link's packets as an editor's upload,
+	// and that once held the presets link's own second packet back for 30 s, until the OS dropped
+	// the upload with error 6 (#95). It must end well, and soon.
+	int presetsUpload(const Setup& _s, const std::string& _dir)
+	{
+		std::vector<std::vector<uint8_t>> frames;
+		for(int i = 0; ; ++i)
+		{
+			char name[32];
+			std::snprintf(name, sizeof(name), "/packet-%02d.syx", i);
+			std::ifstream f(_dir + name, std::ios::binary);
+			if(!f)
+				break;
+			frames.emplace_back(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+		}
+		if(frames.size() < 2)
+		{
+			std::printf("--presets-upload: %zu packets in %s; a patch of two or more is needed\n", frames.size(), _dir.c_str());
+			return 1;
+		}
+		// The empty last packet that closes a transfer (NME's UploadPacketizer::closeTransferFrame(0)).
+		const std::vector<uint8_t> abort = {0xf0, 0x33, 0x78, 0x06, 0x40, 0x61, 0xf7};
+		auto engine = makeEngine(_s);
+		g1app::SlotKeeper keeper;
+		g1app::SynthSettingsLink settings;
+		g1app::PresetsLink presets;
+		g1app::Runner runner(*engine, g_rate, g_maxBlock, 36.0f, nullptr, 0, &keeper, &settings, nullptr, &presets);
+		std::vector<float> buf[4];
+		for(auto& b : buf)
+			b.assign(256, 0.0f);
+		float* outs[4] = {buf[0].data(), buf[1].data(), buf[2].data(), buf[3].data()};
+		const auto play = [&](const double _seconds)
+		{
+			for(size_t n = 0; n < static_cast<size_t>(_seconds * g_rate / 256); ++n)
+				runner.process(outs, 4, nullptr, 0, 256, true);
+		};
+		play(4.0);	// the boot, and the links' first reads
+		presets.upload(0, frames, abort, -1, 0);
+		g1app::PresetsLink::UploadStatus st;
+		double took = 0;
+		for(; took < 40.0; took += 0.1)
+		{
+			play(0.1);
+			st = presets.uploadStatus();
+			if(!st.busy)
+				break;
+		}
+		std::printf("presets upload of %zu packets: %s after %.1f s: %s\n", frames.size(), st.ok ? "ok" : "FAILED", took, st.message.c_str());
+		return st.ok && !st.busy && took < 10.0 ? 0 : 1;
+	}
 }
 
 int main(int _argc, char** _argv)
@@ -214,6 +271,7 @@ int main(int _argc, char** _argv)
 	bool realtime = false;
 	size_t burst = 0;
 	double seconds = 8.0;
+	std::string presetsDir;
 	for(int i = 1; i < _argc; ++i)
 	{
 		if(!std::strcmp(_argv[i], "--realtime"))
@@ -222,6 +280,8 @@ int main(int _argc, char** _argv)
 			burst = static_cast<size_t>(std::max(1, std::atoi(_argv[++i])));
 		else if(!std::strcmp(_argv[i], "--program") && i + 1 < _argc)
 			g_program = std::atoi(_argv[++i]);
+		else if(!std::strcmp(_argv[i], "--presets-upload") && i + 1 < _argc)
+			presetsDir = _argv[++i];
 		else if(!std::strcmp(_argv[i], "--seconds") && i + 1 < _argc)
 			seconds = std::max(4.0, std::atof(_argv[++i]));
 	}
@@ -262,6 +322,9 @@ int main(int _argc, char** _argv)
 			setup.flash.clear();
 	}
 	std::printf("ROM %s, flash: %s\n", search.path.c_str(), setup.flash.empty() ? "factory (no patches: expect silence)" : "copy of the standalone's");
+
+	if(!presetsDir.empty())
+		return presetsUpload(setup, presetsDir);
 
 	const auto noteOn = static_cast<size_t>((seconds - 3.0) * g_rate);
 	int failed = 0;

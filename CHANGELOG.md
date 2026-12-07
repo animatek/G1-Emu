@@ -5,6 +5,10 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-07
+
+- [Plugin] Claude: **the Presets page's Load .pch no longer stalls 30 s and fails with error 6 on patches of several packets** (#95). The keeper is told of the presets link's packets as an editor's upload, and the runner's gate on an editor's upload then held the presets link's own second packet back until `EditorUploadMs` (30 s) lapsed, when the OS dropped the half upload. `app/plugin/runner.cpp`: while the presets link uploads, the keeper's editor-upload gate does not hold it, and the settings link keeps quiet until it ends; the keeper's own restore still holds both. Diagnosis by GitHubberGeko in the issue. New `g1runnertest --presets-upload DIR` (packets from `g1patchtest ... --dump-packets DIR`): a 7-packet patch through the runner with the keeper and the settings link beside it loads in 0.2 s; without the fix it was still waiting after 40 s. Checked: Release build, `g1runnertest`, `g1slotkeepertest` and `g1pchtest` pass.
+
 ## 2026-11-26
 
 - [Plugin] Codex: **size the runner's audio rings for the announced host block, look-ahead and guard**; a 32,768-frame block at 48 kHz no longer exceeds the old fixed 32K-frame ring. Added a boundary test for the full 33,008-frame target. Checked: Release build, `g1audiobridgetest`, all 22 G1 tests, 10 golden WAVs byte-identical; Regular benchmark 4.43-5.20x real time with zero DSP overruns.
