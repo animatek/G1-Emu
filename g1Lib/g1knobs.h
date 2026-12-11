@@ -41,6 +41,10 @@ namespace g1
 		static constexpr uint32_t ModuleType = 0x0e, ModuleName = 0x13, ModuleParams = 0x25;	// in a module
 		static constexpr uint32_t ParamStride = 8, ParamValue = 3;
 		static constexpr uint32_t TypeTable = 0x1c3b1c;		// per type, 48 bytes; first long = parameter names
+		// An instruction of the OS that loads the type table's address (movea.l #$1C3B1C,An, the first
+		// of two that do): a modified OS may move the table (G1-Mods' frames, which give it room for 256
+		// types, rewrite all 183 such immediates), so the table is taken from the code that uses it.
+		static constexpr uint32_t TypeTableSite = 0x111010;
 		static constexpr uint32_t TypeStride = 48;
 		static constexpr uint32_t NameStride = 12;			// 11 characters, then the maximum value
 		static constexpr uint32_t MorphName = 0x15bdd8, MorphParams = 0x15bdde, MorphStride = 8;
@@ -115,7 +119,7 @@ namespace g1
 			if(!inRam(mod))
 				return k;
 			k.type = m_mc.read8(mod + ModuleType);
-			const uint32_t names = read32(TypeTable + os + k.type * TypeStride);
+			const uint32_t names = read32(typeTable(os) + k.type * TypeStride);
 			if(!inRam(names))
 				return k;
 			const uint32_t name = names + k.param * NameStride;
@@ -137,6 +141,20 @@ namespace g1
 
 	private:
 		static bool inRam(const uint32_t _a) { return _a >= 0x100000 && _a < 0x200000; }
+
+		// Where the running OS keeps its type table: the immediate of its own movea.l at TypeTableSite
+		// when the instruction is there (opcode $2x7C, the address in RAM), else Clavia's place.
+		uint32_t typeTable(const uint32_t _os)
+		{
+			const uint32_t site = TypeTableSite + _os;
+			if((m_mc.read8(site) & 0xf1) == 0x20 && m_mc.read8(site + 1) == 0x7c)
+			{
+				const uint32_t table = read32(site + 2);
+				if(inRam(table))
+					return table;
+			}
+			return TypeTable + _os;
+		}
 
 		uint32_t read32(const uint32_t _a)
 		{

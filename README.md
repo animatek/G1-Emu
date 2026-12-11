@@ -417,6 +417,17 @@ Animatek NME 0.21 or later finds every running G1-Emu by itself, the window and 
 instance, on every system. Other editors use the PC Port: a virtual MIDI port on Linux and macOS,
 and two loopMIDI cables on Windows for now ([`WINDOWS.md`](WINDOWS.md)).
 
+**In Cubase the editor loses the plugin when I switch to it.**
+Cubase lets go of the ASIO driver while another program is in front, and with no audio the plugin
+stops running, so the G1 stops answering the editor. In *Studio > Studio Setup > Audio System*, untick
+**Release Driver when Application is in Background**. Nuendo has the same setting.
+
+**A module cuts the sound, and it comes back when I delete it.**
+Changing a patch's modules makes the G1 build the patch again, which stops the notes that are
+sounding: play a new one. If it stays silent, the patch no longer fits a DSP: a voice has to fit one,
+and a patch over its budget gets no voice at all, on a real G1 as here. Heavy modules (SpectralOsc
+and the Vocoder) are the usual cause; NME's load meter shows how near the patch is.
+
 **The MIDI channels and other synth settings are gone when I reopen my project.**
 On the G1 they are kept only by **Shift+Store**, and the ROM's factory OS does not load them at
 power-on at all (the 3.03b update does: see

@@ -5,6 +5,11 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-11
+
+- [Docs] Claude: **two FAQ answers from a Cubase user's report** (YouTube, 2026-12-10): in Cubase the editor loses the plugin when Cubase releases the ASIO driver in the background (the setting to untick), and a module that "cuts the sound" is the patch being built again (play a new note) or the patch no longer fitting a DSP. Checked in the bench: adding a SpectralOsc, or an OscA, to a sounding patch silences the held note, and a new note sounds with either.
+- [Panel] Claude: **the knob displays find the type table where the running OS keeps it** (`g1knobs.h`, `typeTable`). They read module and parameter names from the OS's type table at a fixed address, Clavia's; G1-Mods' escape frames move that table to give it room for 256 types (all 183 `movea.l #imm,An` that load it are rewritten), so with such an OS every display said "Nothing assigned" and the knobs did not follow the patch, while the knobs themselves worked. Now the address is the immediate of the OS's own `movea.l` at `$111010` (`$20` up on the 3.03b), with Clavia's address when that instruction is not there. Checked in the window: Clavia's 3.03b shows "OscA / Freq coars" as before; zombieFredrik's `room` OS (48 modules, frames) shows "OscA / Freq coars" and "Acid / Cutoff", one of its own modules.
+
 ## 2026-12-07
 
 - [Release] Claude: **alpha.32's notes name the panel buttons for G1-Mods' randoms** (Random +/-, 1-4, variations kept in the project; in main since 2026-11-21, not in alpha.31). Javier: release now, without waiting for #81/#95 to be confirmed.
