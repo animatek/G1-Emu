@@ -34,7 +34,7 @@ namespace
 	struct Machine
 	{
 		dsp56k::DefaultMemoryValidator validator;
-		dsp56k::Memory memory{validator, 0x1000, 0x1000, 0x800};
+		dsp56k::Memory memory{validator, 0x10000, 0x10000, 0x1000};	// page-aligned areas (16 KB pages on Apple Silicon): with 0x800 the MMU mapping fails and P memory is unmapped
 		dsp56k::PeripheralsNop x, y;
 		dsp56k::DSP dsp{memory, &x, &y};
 
@@ -74,6 +74,8 @@ namespace
 		for(auto& area : s.mem)
 			for(auto& w : area)
 				w = static_cast<dsp56k::TWord>(_rng() & 0xffffff);
+		if(std::getenv("JITDIFF_IDENT"))		// identity memory: a read's value is its address (+0x1000 in Y)
+			for(dsp56k::TWord i = 0; i < 0x100; ++i) { s.mem[0][i] = i; s.mem[1][i] = 0x1000 + i; }
 		return s;
 	}
 
@@ -205,8 +207,15 @@ int main(int argc, char** argv)
 			{
 				if(!mismatches)
 				{
-					std::snprintf(buf, sizeof(buf), "   start: a=%llx b=%llx x=%llx y=%llx sr=%06x\n   diff:",
-						(unsigned long long)s.a, (unsigned long long)s.b, (unsigned long long)s.x, (unsigned long long)s.y, s.sr);
+					if(std::getenv("JITDIFF_PROBE"))
+					{
+						const auto ea = (s.r[2] + s.n[2]) & 0xffffff;
+						std::fprintf(stderr, "   trial %u: x:(r2+n2)=x:$%x jit mem=%06x interp mem=%06x start mem=%06x\n", t, ea,
+							jit->memory.get(dsp56k::MemArea_X, ea), itp->memory.get(dsp56k::MemArea_X, ea), ea < 0x100 ? s.mem[0][ea] : 0);
+					}
+					std::snprintf(buf, sizeof(buf), "   start: a=%llx b=%llx x=%llx y=%llx sr=%06x r=%x,%x,%x,%x,%x,%x,%x,%x n=%x,%x,%x,%x,%x,%x,%x,%x\n   diff:",
+						(unsigned long long)s.a, (unsigned long long)s.b, (unsigned long long)s.x, (unsigned long long)s.y, s.sr,
+						s.r[0], s.r[1], s.r[2], s.r[3], s.r[4], s.r[5], s.r[6], s.r[7], s.n[0], s.n[1], s.n[2], s.n[3], s.n[4], s.n[5], s.n[6], s.n[7]);
 					first = buf + diff;
 				}
 				++mismatches;
