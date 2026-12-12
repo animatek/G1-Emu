@@ -7,6 +7,28 @@ Older entries cite their commit by hand.
 
 ## 2026-12-11
 
+- [Bench] zombieFredrik, Claude: **G1-Mods' additions to the test bench, so its whole suite runs on G1-Emu
+  as it is** (until now a local patch in zombieFredrik's workspace). In `g1patchtest`: `G1_HPTRACE`;
+  `G1_WATCH_PC` as a list, with `G1_WATCH_MAX`; an OS update through the boot ROM's update mode
+  (`G1_UPDATE_SYX`, with `G1_FLASH_IN`/`G1_FLASH_OUT` to start from and keep a flash); `--custom-at` (the
+  editor's sub-command $42) and `--delete-module-at` (NME's own message); `G1_RAMLOAD` (an earlier run's
+  `G1_RAMDUMP` in RAM before the boot: a warm start); `G1_BOOTLOG` (the display and the LED rows through
+  the boot); `G1_REPLAY` (a recorded PC Port stream sent before the upload, `G1_REPLAY_MS`,
+  `G1_REPLAY_ONLY`); `w<ms>` in `G1_PREPRESS`; an added module goes as NME sends it (a frame's variant:
+  the frame's type, the subtype among the custom values). In the flash (`g1flash.h`, `g1mc.cpp`): an erase
+  that takes its time (`G1_FLASH_ERASE_MS`, the chip gives its status and can be suspended meanwhile),
+  `G1_FLASH_CHIP=intel` (the 28F008's commands, the OS's type 1), and a `FLASH:` line with what was
+  erased, programmed and read as status; without the variables the flash is as it was. In the app:
+  `audioInputs = 0` in `settings.conf` opens the card's outputs only, so a macOS Bluetooth headset stays
+  at its music rate. `jitprobe` (one instruction sequence as one JIT block and on the interpreter).
+  Left out, since main has them: G1_RAMNOISE (main's, in the core) and the knob displays' moved type
+  table (main's, from the OS's own `movea.l`). Checked: built on macOS (Release, JUCE backend); the
+  bench gives the same output lines as the old local build on SimpleOSC with Clavia's 3.03 and with
+  noise, and on six of G1-Mods' modules; G1-Mods' whole suite (`tests/run_all.py` at `room` 19173d5,
+  `G1_BOOTMS=6000`) against this build: 53 of 55, the two others failing the same on the old build (a
+  CSaw check, and NME data behind a newer commit). A whole ROM with G1-Mods' OS packed needs
+  `G1_BOOTMS` of 4,000 or more: the bench's 1,500 ms for a ROM ends before the OS has unpacked.
+
 - [Docs] Claude: **two FAQ answers from a Cubase user's report** (YouTube, 2026-12-10): in Cubase the editor loses the plugin when Cubase releases the ASIO driver in the background (the setting to untick), and a module that "cuts the sound" is the patch being built again (play a new note) or the patch no longer fitting a DSP. Checked in the bench: adding a SpectralOsc, or an OscA, to a sounding patch silences the held note, and a new note sounds with either.
 - [Panel] Claude: **the knob displays find the type table where the running OS keeps it** (`g1knobs.h`, `typeTable`). They read module and parameter names from the OS's type table at a fixed address, Clavia's; G1-Mods' escape frames move that table to give it room for 256 types (all 183 `movea.l #imm,An` that load it are rewritten), so with such an OS every display said "Nothing assigned" and the knobs did not follow the patch, while the knobs themselves worked. Now the address is the immediate of the OS's own `movea.l` at `$111010` (`$20` up on the 3.03b), with Clavia's address when that instruction is not there. Checked in the window: Clavia's 3.03b shows "OscA / Freq coars" as before; zombieFredrik's `room` OS (48 modules, frames) shows "OscA / Freq coars" and "Acid / Cutoff", one of its own modules.
 

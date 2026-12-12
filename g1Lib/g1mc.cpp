@@ -50,6 +50,7 @@ namespace g1
 				m_mem[a] = static_cast<uint8_t>(x >> 24);
 			}
 		}
+		m_flash.setClock(&m_ucCycles, g_ucClock);
 		for(uint32_t i = 0; i < m_dspCount; ++i)
 			m_dsps[i] = std::make_unique<Dsp>(m_hostPorts[i], i);
 		// Audio chain through the ESSIs: DSP0 -> DSP1 -> ... -> the last -> codec. Each DSP copies what

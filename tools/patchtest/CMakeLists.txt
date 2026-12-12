@@ -3,6 +3,11 @@
 # measures the output. Only built if NME is next to this repo (../Nomad2026): the emulator does
 # not depend on NME.
 set(NME_DIR "${CMAKE_SOURCE_DIR}/../Nomad2026" CACHE PATH "Animatek NME tree")
+if(EXISTS "${NME_DIR}/source/midi/OsUpdate.cpp")
+	set(NME_HAS_OSUPDATE ON)
+else()
+	set(NME_HAS_OSUPDATE OFF)
+endif()
 if(NOT G1_HAVE_JUCE OR NOT EXISTS "${NME_DIR}/source/model/PatchSerializer.cpp")
 	message(STATUS "g1patchtest: NME not found in ${NME_DIR}; not built")
 	return()
@@ -22,8 +27,11 @@ target_sources(g1patchtest PRIVATE
 	${NME_DIR}/source/midi/UploadPacketizer.cpp
 	${NME_DIR}/source/midi/SysExCodec.cpp
 	${NME_DIR}/source/midi/NmMessages.cpp
+	# (NME 0.25 and later: NmMessages uses OsUpdate; an older tree does not have the file)
+	$<$<BOOL:${NME_HAS_OSUPDATE}>:${NME_DIR}/source/midi/OsUpdate.cpp>
 	${NME_DIR}/source/protocol/KnobAssignmentMessage.cpp
 	${NME_DIR}/source/protocol/NewModuleMessage.cpp
+	${NME_DIR}/source/protocol/DeleteModuleMessage.cpp
 	${NME_DIR}/source/protocol/ParameterEncoder.cpp
 	${NME_DIR}/source/protocol/SysExMessage.cpp)
 # NmMessages.cpp calls OsUpdate since NME 0.26 (the OS update's greeting); older trees have neither.
