@@ -5,6 +5,37 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-13
+
+- [Bench] zombieFredrik, Claude: **tools that found a start hang of a real G1 that the bench could not
+  show** (a Nord Modular Key with a G1-Mods image hung at a quick power cycle and never in the bench:
+  Musashi starts D0-D7 and A0-A6 at 0 and the bench answers at every address). All off unless asked for.
+  In `g1mc`: `G1_REGPOISON=hex`, D0-D7 and A0-A6 start with that value (a 68331's reset leaves them as
+  they were, so after a quick power cycle they hold remains); `G1_HANGCHECK=1`, the chip selects decoded
+  as the code programs them (CSPAR0/1, CSBARn, CSORn at `$FFFA44`-`$FFFA77`: base, block size, direction,
+  byte lanes), from the reset on: an access none of them answers, a word at an odd address, or the CPU in
+  `bra *` with the interrupts masked (the OS's handler for any unexpected exception) ends the run with a
+  `HANG` line, the chip-select registers and exit code 3 (the boot ROM turns the bus monitor off, so a real
+  G1 stops there for good; the dead-loop test is off during `G1_UPDATE_SYX`, whose utility ends in a loop
+  of its own); `G1_SPWORD=pc:offset`, the word at an offset from the stack pointer each time the PC is
+  there, with d0, d2 and d5 (an argument as it arrives); `G1_UNINIT=lo-hi` / `G1_UNINIT_MS=from-to`, a RAM
+  read of a byte nothing has written since power-on, by code in a PC range or in a window of the boot, and
+  every 500 ms how much of each 64 KB has been written; `G1_STALE=from-to`, a read of a stack byte that was
+  freed and not written since, with who wrote it last and when. In `g1patchtest`: `G1_BEFORE` takes
+  `patch.pch@n` to upload to slot A-D (0-3); `G1_RAMLOAD` fills the RAM through `pokeRam` and not as writes
+  of the CPU's (what the RAM holds at power-on is no bus cycle: it passes the chip-select check before the
+  boot ROM has programmed the RAM's, and counts as unwritten for `G1_UNINIT`). Checked with `G1_HANGCHECK=1` and every register at
+  `a5a5a5a5`: the rack's 3.03, and the Key's boot ROM 1.10 with Clavia's 3.03b, boot and play SimpleOSC
+  at -61.8 dBFS as with the registers at 0; a whole OS update through the Key ROM's utility gives the same
+  flash byte for byte as without the check; a G1-Mods image whose hook used a whole argument word where
+  the OS defines only its low byte stops at `HANG ... read16 fb0022`, starts with the registers at 0, and
+  starts both ways once the hook takes the byte (that image then held on the real Key through quick
+  restarts, where the old one hung). `G1_SPWORD=11aac4:8` shows the word (`a500`-`a503` poisoned),
+  `G1_UNINIT_MS` that the OS never writes about half its RAM by 3 s, `G1_STALE` 13 reads in a run; with
+  `G1_RAMNOISE` 1-3 and with a loaded RAM dump a G1-Mods image starts under the check. `ctest -L g1`: 17
+  pass, 4 skipped (no Micro ROM or OS image here), `g1pchtest` fails here as it does on the commit before this
+  one and on upstream's main `ec96170` (its first case, "The synth did not take packet 1 of 1"). Not checked: the Micro Modular (no ROM of it here), and the other clients than `g1patchtest`.
+
 ## 2026-12-11
 
 - [Bench] zombieFredrik, Claude: **G1-Mods' additions to the test bench, so its whole suite runs on G1-Emu

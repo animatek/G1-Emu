@@ -494,7 +494,7 @@ int main(int argc, char** argv)
 			const int c = in.get();
 			if(c == EOF)
 				break;
-			mc.write8(a, static_cast<uint8_t>(c));
+			mc.pokeRam(a, static_cast<uint8_t>(c));
 		}
 		std::printf("RAM loaded from %s, %u bytes\n", rl, n);
 	}
@@ -596,7 +596,7 @@ int main(int argc, char** argv)
 		abortAfter = static_cast<size_t>(std::atoi(aa));
 
 	// Upload, like NME: a packet, its reply, the next one.
-	auto upload = [&](const std::vector<UploadPacketizer::Packet>& packets) -> int
+	auto upload = [&](const std::vector<UploadPacketizer::Packet>& packets, const int slot = 0) -> int
 	{
 	int pid = -1;
 	std::vector<uint8_t> carry;
@@ -607,7 +607,7 @@ int main(int argc, char** argv)
 	{
 		if(abortAfter > 0 && i == abortAfter)
 			break;	// G1_ABORT_AFTER: an upload cut short, the last flag never sent
-		const auto msg = UploadPacketizer::frame(packets[i], i == 0, i + 1 == packets.size(), 0);
+		const auto msg = UploadPacketizer::frame(packets[i], i == 0, i + 1 == packets.size(), slot);
 		// --dump-packets: the exact SysEx NME would send, one file per packet, to replay it over
 		// a real MIDI port against g1run (docs/upload-timeouts.md).
 		if(!dumpDir.empty())
@@ -656,16 +656,20 @@ int main(int argc, char** argv)
 
 	// G1_BEFORE="a.pch|b.pch": patches uploaded to the same slot first, one after the other with
 	// G1_BEFORE_MS of emulated time between them (default 500), as a session in NME does.
+	// "a.pch@1": to slot B instead (0-3 = A-D).
 	if(const char* before = std::getenv("G1_BEFORE"))
 	{
 		const auto gapMs = static_cast<uint64_t>(std::getenv("G1_BEFORE_MS") ? std::atoi(std::getenv("G1_BEFORE_MS")) : 500);
 		for(const auto& path : juce::StringArray::fromTokens(before, "|", ""))
 		{
-			auto p = io.readFile(juce::File(juce::File::getCurrentWorkingDirectory().getChildFile(path)));
-			if(!p) { std::fprintf(stderr, "cannot read the patch %s\n", path.toRawUTF8()); return 1; }
+			const int at = path.lastIndexOfChar('@');
+			const int bslot = at > 0 ? path.substring(at + 1).getIntValue() & 3 : 0;
+			const auto file = at > 0 ? path.substring(0, at) : path;
+			auto p = io.readFile(juce::File(juce::File::getCurrentWorkingDirectory().getChildFile(file)));
+			if(!p) { std::fprintf(stderr, "cannot read the patch %s\n", file.toRawUTF8()); return 1; }
 			const auto pp = UploadPacketizer::cut(serializer.serializeForUpload(*p));
-			const int bp = upload(pp);
-			std::printf("before: \"%s\" in %zu packets; pid=%d\n", p->getName().toRawUTF8(), pp.size(), bp);
+			const int bp = upload(pp, bslot);
+			std::printf("before: \"%s\" in %zu packets to slot %c; pid=%d\n", p->getName().toRawUTF8(), pp.size(), 'A' + bslot, bp);
 			run(mc, gapMs * g_ms);
 			std::vector<uint8_t> drop;
 			takeTx(mc, drop);
