@@ -5,6 +5,10 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-13
+
+- [Docs] Claude: **`docs/windows-test-session.md`**, the script for test sessions on Windows in real hosts (REAPER, Cubase trial, Ableton Live trial), natively booted and not in the VM or Wine: a pre-check for Microsoft's Windows MIDI Services fix (microsoft/MIDI#1047, shipped in the 11D update, enabled per PC up to 45 days later) and ten steps covering the reported Windows/Cubase issues. Documentation only; checked against the open issues and `docs/stability.md`.
+
 ## 2026-12-11
 
 - [Docs] Claude: **two FAQ answers from a Cubase user's report** (YouTube, 2026-12-10): in Cubase the editor loses the plugin when Cubase releases the ASIO driver in the background (the setting to untick), and a module that "cuts the sound" is the patch being built again (play a new note) or the patch no longer fitting a DSP. Checked in the bench: adding a SpectralOsc, or an OscA, to a sounding patch silences the held note, and a new note sounds with either.
