@@ -7,6 +7,27 @@ Older entries cite their commit by hand.
 
 ## 2026-12-15
 
+- [Audio] Claude: **the JUCE backend follows the system's output** (macOS first; `app/juceaudio.h`).
+  With no device named (Settings' "System default", the default for a new settings file, or
+  `G1_AUDIO` empty) it opens the default output and, once a second on the window's message thread,
+  opens the new one when the default changes: headphones plugged in no longer leave it playing on
+  the speakers. A device named in the settings that is not there, at the start or later, gives the
+  system's default output instead of "no sound: No such device", and the named one again once it is
+  back. What it opens that way is the output alone, never an input: a Bluetooth headset with its
+  microphone open drops to its hands-free mode (16 kHz mono), and an input on another device makes
+  CoreAudio combine the two. A named device keeps its inputs as before (`audioInputs`). Every switch
+  is an `audio:` line in g1-emu.log and on stdout, and the status's audio figure follows; the rate is
+  the new device's own, set in the bridge as at a start. Nothing in the emulation changes, so the
+  scope goes on across a switch. g1run, which has no message loop, does not follow. Checked with
+  `g1audiotest` (new, in ctest): the choice through headphones plugged in and out, a headset as the
+  default, a named headset missing, coming back and going; with `G1_AUDIOTEST_OPEN=1` on this Mac,
+  silent: a missing named device opens the default output (Externa hörlurar, 48 kHz, no input), a
+  check with nothing changed switches nothing, and a real switch to another output (DELL U2720Q) and
+  back, with the bridge at the device's rate. And a G1_SNAPSHOTS run of the app with `G1_AUDIO=
+  "CoreAudio: Fredriks-not-here"`: the log says so and plays on the default; no switch in 25 s.
+  Not checked here: a real change of the system's default (it would move the running emulator's
+  sound), nor a 44.1 kHz device.
+
 - [GUI] Claude: **the scope's probes by module, four of them, lined up with the outputs.** Each of
   four probes is picked from a menu of the running patches' module outputs, named as the editor
   shows them ("StrikeFold (5) out", "OscA (1) slv", with the voice when there are several, the slot

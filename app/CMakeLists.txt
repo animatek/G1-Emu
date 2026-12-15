@@ -162,6 +162,13 @@ endif()
 
 add_executable(g1run g1run.cpp)
 target_link_libraries(g1run PRIVATE g1Host)
+if(G1_BACKEND STREQUAL "juce")
+	# The JUCE backend following the system's output (juceaudio.h); G1_AUDIOTEST_OPEN=1 opens a real one.
+	add_executable(g1audiotest audiotest.cpp)
+	target_link_libraries(g1audiotest PRIVATE g1Host)
+	add_test(NAME g1audiotest COMMAND g1audiotest)
+	set_tests_properties(g1audiotest PROPERTIES TIMEOUT 60 LABELS g1)
+endif()
 if(G1_HAVE_WINDOWS_MIDI)
 	g1_copy_midi_runtime(g1run)
 	add_executable(g1midicheck ../tools/g1midicheck.cpp)
