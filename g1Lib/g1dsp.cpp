@@ -309,6 +309,8 @@ namespace g1
 						m_inputProvider(m_input[1], m_input[0]);	// L comes in on ESSI1 and R on ESSI0
 					if(m_blockCallback)
 						tapBlock();
+					if(auto* probe = m_probe.load(std::memory_order_acquire))
+						probe->sample(m_dsp.memory(), before / g_cyclesPerFrame);
 					if(m_next)
 						tapLink(before / g_cyclesPerFrame);
 					// IRQD is a pin: a request that arrives while the last one is still pending

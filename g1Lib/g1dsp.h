@@ -16,6 +16,7 @@
 #include "dsp56kEmu/memory.h"
 #include "dsp56kEmu/peripherals.h"
 #include "g1cycleprofile.h"
+#include "g1probe.h"
 
 #include <atomic>
 #include <cstdint>
@@ -101,6 +102,20 @@ namespace g1
 		// thread. Only the first DSP of the chain uses them: it is the one that receives the codec.
 		using InputProvider = std::function<void(int32_t&, int32_t&)>;
 		void setInputProvider(InputProvider _p) { m_inputProvider = std::move(_p); }
+
+		// A view's probe into this DSP (g1probe.h: g1gui's scope), made the first time it is asked
+		// for and kept as long as this DSP. The window's thread only. Until then the sample clock
+		// pays one atomic load for it; its channels turned off, one more.
+		Probe& probe()
+		{
+			if(!m_probeOwned)
+			{
+				m_probeOwned = std::make_unique<Probe>();
+				m_probe.store(m_probeOwned.get(), std::memory_order_release);
+			}
+			return *m_probeOwned;
+		}
+		bool hasProbe() const { return m_probe.load(std::memory_order_acquire) != nullptr; }
 
 		// Runs the DSP up to _cycles cycles (or up to a limit if it is waiting).
 		// It can run on its own thread: what leaves the ESSIs stays in its own queue. With
@@ -198,6 +213,8 @@ namespace g1
 		std::array<dsp56k::TWord, 2> m_craSeen{};
 		uint32_t m_codecTicks = 0;	// DSP 0: ESSI ticks into the current sample (codecTick)
 		BlockCallback m_blockCallback;
+		std::atomic<Probe*> m_probe{nullptr};
+		std::unique_ptr<Probe> m_probeOwned;
 		InputProvider m_inputProvider;
 		std::array<int32_t, 2> m_input{};
 		using BlockFrame = std::array<dsp56k::TWord, 4>;

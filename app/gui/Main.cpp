@@ -12,6 +12,7 @@
 #include "Panel.h"
 #include "MicroPanel.h"
 
+#include "Scope.h"
 #include "Settings.h"
 #include "KeyboardInput.h"
 
@@ -62,7 +63,9 @@ namespace g1gui
 			return "As switching it off and on: what is stored in its flash stays, what is in the slots and "
 				"was not stored is lost. The MIDI ports stay open.";
 		}
-		std::function<void()> onRestart;
+		bool canScope() const override { return true; }
+		void openScope() override { if(onScope) onScope(); }
+		std::function<void()> onRestart, onScope;
 		void save() { m_host.options().save(g1app::EmuHost::defaultSettingsPath()); }
 		// The master volume as it was left: put back before the panel reads it, kept when it closes.
 		void restoreVolume()
@@ -108,6 +111,7 @@ namespace g1gui
 			{
 				juce::MessageManager::callAsync([w = juce::Component::SafePointer<MainWindow>(this)] { if(w) w->restartG1(); });
 			};
+			m_panelHost.onScope = [this] { openScope(); };
 			showPanel();
 			setResizable(true, false);
 			// The corner's grip, as the plugin has it: JUCE hides its own on a native title bar.
@@ -121,6 +125,7 @@ namespace g1gui
 		}
 		~MainWindow() override
 		{
+			m_scope.reset();	// its probes off while the G1 still runs
 			setConstrainer(nullptr);
 			m_panelHost.keepVolume();
 			m_panelHost.save();	// the size and the volume it was left at
@@ -132,6 +137,20 @@ namespace g1gui
 			if(m_grip)
 				m_grip->setBounds(getWidth() - 18, getHeight() - 18, 18, 18);
 		}
+		ScopeWindow* scope() { return m_scope.get(); }
+
+		// The scope, or to the front if it is open already.
+		void openScope()
+		{
+			if(!m_scope)
+				m_scope = std::make_unique<ScopeWindow>(m_host.mc(), [this]
+				{
+					// Later: the window that asks is deleted.
+					juce::MessageManager::callAsync([w = juce::Component::SafePointer<MainWindow>(this)] { if(w) w->m_scope.reset(); });
+				});
+			m_scope->toFront(true);
+		}
+
 	private:
 		// Any size, in the panel's proportions, which change with the extras drawer.
 		void showPanel()
@@ -162,6 +181,7 @@ namespace g1gui
 		{
 			m_panelHost.keepVolume();
 			m_panelHost.save();
+			m_scope.reset();	// it reads the G1 that goes
 			clearContentComponent();
 			std::string log;
 			if(!m_host.restart(log))
@@ -180,6 +200,7 @@ namespace g1gui
 		ClientConstrainer m_constrainer{*this};
 		std::unique_ptr<NativeTitleBarTheme> m_titleBar;	// light or dark, as Windows is
 		std::unique_ptr<juce::ResizableCornerComponent> m_grip;
+		std::unique_ptr<ScopeWindow> m_scope;	// the scope, while open
 	};
 
 	// The first component under _root that is a _T (named _name, if one is given), depth first.
@@ -197,7 +218,7 @@ namespace g1gui
 
 	// G1_SNAPSHOTS=dir: pictures of the window, for a look at the GUI from somewhere else (a
 	// phone, a pull request). Once the G1 has booted, the panel, the extras drawer, About at its
-	// top and at its end, the Synth Settings and Presets pages, Load .pch's question, the panel again and the Emulator Settings card are saved as PNGs, each after clicking what
+	// top and at its end, the Synth Settings and Presets pages, Load .pch's question, the panel again, the Emulator Settings card and the Scope window are saved as PNGs, each after clicking what
 	// a user would click; then G1-Emu quits. With G1_AUDIO=no and G1_RAWMIDI=0 it touches no device.
 	class Snapshots : private juce::Timer
 	{
@@ -264,7 +285,15 @@ namespace g1gui
 				if(auto* gear = findNamed<IconButton>(w, "Settings"))
 					gear->triggerClick();
 				break;
-			case 10: save("9-emulator-settings.png"); break;
+			case 10:
+				save("9-emulator-settings.png");
+				if(auto* main = dynamic_cast<MainWindow*>(&w))
+					main->openScope();
+				break;
+			case 11:
+				if(auto* main = dynamic_cast<MainWindow*>(&w); main && main->scope())
+					save("10-scope.png", main->scope());
+				break;
 			default:
 				stopTimer();
 				juce::JUCEApplication::getInstance()->systemRequestedQuit();
@@ -272,9 +301,9 @@ namespace g1gui
 			}
 			startTimer(1500);	// clicks are answered, slides and fades finish
 		}
-		void save(const char* _name)
+		void save(const char* _name, juce::ResizableWindow* _window = nullptr)
 		{
-			auto* content = dynamic_cast<juce::ResizableWindow&>(m_window).getContentComponent();
+			auto* content = (_window ? *_window : dynamic_cast<juce::ResizableWindow&>(m_window)).getContentComponent();
 			const auto file = m_dir.getChildFile(_name);
 			file.deleteFile();
 			juce::FileOutputStream out(file);

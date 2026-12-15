@@ -1526,6 +1526,10 @@ namespace g1gui
 		m_about.setTooltip("About G1-Emu: who made it, its licenses, and Animatek NME");
 		m_about.onClick = [this] { m_aboutView.open(*this, FaceHeight, juce::Rectangle<int>(0, 0, getWidth(), FaceHeight)); };
 		m_drawer.addAndMakeVisible(m_about);
+		m_scope.setTooltip("An oscilloscope on the outputs, and a probe on any cable cell of a DSP");
+		m_scope.onClick = [this] { m_host.openScope(); };
+		if(m_host.canScope())
+			m_drawer.addAndMakeVisible(m_scope);
 		m_aboutView.onClose = [this] { grabKeyboardFocus(); };
 		addChildComponent(m_aboutView);
 		m_settingsCard.onClose = [this] { grabKeyboardFocus(); };
@@ -1769,6 +1773,7 @@ namespace g1gui
 		const int right = getWidth() - 12 - 10;	// the tray's edge, less the margin above and below them
 		m_restart.setBounds(right - 28, 15, 28, 28);
 		m_about.setBounds((m_host.canRestart() ? m_restart.getX() - 10 : right) - 80, 15, 80, 28);
+		m_scope.setBounds(m_about.getX() - 10 - 80, 15, 80, 28);
 		m_tipsToggle.setBounds(m_followToggle.getRight() + 10, 15, 120, 28);
 		{
 			int x = m_tipsToggle.getRight() + 20;
@@ -2321,6 +2326,8 @@ namespace g1gui
 		// same as pressing them.
 		menu.addItem("Emulator Settings", [this] { m_settings.onClick(); });
 		menu.addItem("About", [this] { m_about.onClick(); });
+		if(m_host.canScope())
+			menu.addItem("Scope", [this] { m_host.openScope(); });
 		showMenu(menu);
 	}
 
