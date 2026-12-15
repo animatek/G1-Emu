@@ -37,6 +37,11 @@ namespace g1
 	public:
 		Dsp(mc68k::Hdi08& _hdiUc, uint32_t _index);
 
+		// The link between two DSPs, in blocks: the receiver takes the block from this many ago, plus
+		// one while its DMA writes it (writeLinkRing), and its routine a sample later: LinkLatency + 2
+		// samples a DSP, measured (g1probetest). The scope's probes make up for it.
+		static constexpr uint64_t LinkLatency = 8;
+
 		dsp56k::DSP& dsp() { return m_dsp; }
 		dsp56k::HDI08& hdi08() { return m_periph.getHI08(); }
 		dsp56k::Peripherals56303& periph() { return m_periph; }

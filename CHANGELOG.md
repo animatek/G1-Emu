@@ -7,6 +7,35 @@ Older entries cite their commit by hand.
 
 ## 2026-12-15
 
+- [GUI] Claude: **the scope's probes by module, four of them, lined up with the outputs.** Each of
+  four probes is picked from a menu of the running patches' module outputs, named as the editor
+  shows them ("StrikeFold (5) out", "OscA (1) slv", with the voice when there are several, the slot
+  when more than one is in use, "Common" for the common area); the cell list beside names its rows
+  the same way. Where the cells are is read from the OS's own records (`g1Lib/g1cells.h`), as its
+  output relocation ($1243DA factory, $1243FA 3.03b) computes them: a module instance's first cell at
+  +$00, one per output in the editor's connector order; per voice a 14-byte record at +$228 of the
+  section (DSP, the voice's first cell); Keyboard, KeyboardPatch and MIDIGlobal as the OS treats
+  them; a cell of 64 or more in Y memory. The number of outputs comes from the type's object, so
+  G1-Mods' escape types are named too; the connectors' names from NME's module descriptions (built
+  in, plus `G1_MODULES_XML`), "out"/"out n" for a type it does not describe. A probe on a module
+  output follows it when the patch changes. All probes are read at the same sample clock, so probes
+  on different modules are in phase; **Align** (on by default) delays each by the samples its DSP is
+  ahead of the outputs, measured constant: 1 + 10 per link (31 on DSP 0, 21, 11, 1 on DSP 3 of a
+  Regular), the same for every voice, one more for a module linked after the output module (as on
+  the G1). Triggers on any probe; one gain for the outputs and one for all probes. `Probe` has six
+  channels (two outputs, four probes); `Dsp::LinkLatency` names the link's 8 blocks for both.
+  `preparePch` takes `G1_MODULES_XML` too (the bench's variable), so the GUI's Load .pch and the
+  test read patches with G1-Mods' modules. Checked with `g1probetest`, extended: every DSP's link
+  leads output 1 by exactly what `probeLatency` says (30, 20, 10, 0); the cells the OS's records give
+  are each written by a store in their DSP's program and, where they move, the one before the outputs
+  follows output 1 at the probe latency; on SimpleOSC (1 and 4 voices: each voice's OscA cell plays
+  its own note), PolyGateTest (8 voices: voice 7 in Y:$00, voice 8 on DSP 1, all four checked), and
+  G1-Mods' dirtyspike-strikefold on the r15 image (OscA, DirtySpike, LFOA, StrikeFold named, types
+  169 and 130; StrikeFold follows output 1 at 32, being linked after 2Output); two probes on one cell
+  draw the same trace and, aligned, a probe and output 1 line up at lag 0; probes on and off still
+  give bit-identical outputs. ClockTest and AudioInTest are named correctly but make no sound to
+  check against.
+
 - [GUI] Claude: **a scope** in the standalone window (the extras drawer's Scope, or Scope in the
   panel's right-click menu), in a window of its own beside the panel. It shows outputs 1/2 (or 3/4)
   as the emulator renders them, one point a sample at 96 kHz, less the output offset as the audio

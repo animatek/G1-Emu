@@ -1,6 +1,6 @@
 #pragma once
 
-// A view's look into one DSP, once per sample (96 kHz): up to three words, each a word of its X or
+// A view's look into one DSP, once per sample (96 kHz): up to six words, each a word of its X or
 // Y memory (a module's cable cell, its state) or one of the four outputs as tapBlock reads them.
 // For g1gui's scope. It only reads: nothing the DSP, the OS or the audio sees changes, and a DSP
 // whose probe nobody has asked for pays one atomic load per sample (Dsp::probe()).
@@ -21,7 +21,7 @@ namespace g1
 	class Probe
 	{
 	public:
-		static constexpr uint32_t Channels = 3;
+		static constexpr uint32_t Channels = 6;	// outputs A and B, four probes
 		static constexpr uint32_t Capacity = 1u << 16;	// 0.68 s at 96 kHz
 
 		enum class Kind : uint8_t { Off, X, Y, Output };
