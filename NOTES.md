@@ -663,9 +663,11 @@ LUA, LRA, VSL and the address register update. How the sentences were read, wher
 
 Left out, with why:
 
-- A non-move instruction that forms an address from Rn (BSET on `x:(r0)`, JCLR on memory, DO/REP
-  from memory, JMP `(r0)`) and a bit test and branch or DO/REP on an accumulator: the manual names
-  the move portion and, for the arithmetic stall, BSET. Clavia's code has none of these forms.
+- An instruction that is not a move and forms an address from Rn (BSET on `x:(r0)`, JCLR on memory,
+  DO/REP from memory, JMP/JSR `(r0)`, and BRA/BSR/Bcc Rn, which add Rn to the PC: `move a1,r1` then
+  `bra r1` waits nothing here), and a bit test and branch or DO/REP on an accumulator: the manual
+  names the move portion and, for the arithmetic stall, BSET. Clavia's code has none of these
+  forms, so nothing says how the chip treats them.
 - A.2.6.3, one cycle when a conditional branch is not taken: stated, but it is a program-flow delay
   the JIT would have to count on the path not taken. At most 2.5 a sample in a full Clavia patch
   (BellsMorph, 3.8 to 6.5 cycles idle per DSP), 7.5 to 9 in the organ patch below.

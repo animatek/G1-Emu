@@ -20,7 +20,7 @@ Older entries cite their commit by hand.
   same. **On by default. `G1_STALLS=0` counts the table alone**, the generated code and every output
   as before; `G1_STALL_LUA=0` takes LUA out of the moves that make an address wait (the one rule
   nothing confirms). Not counted: the manual's program-flow delays (A.2.6: a conditional branch not
-  taken costs a cycle), address use by instructions that are not moves. Clavia's own code waits
+  taken costs a cycle), address use by instructions that are not moves (BSET through Rn, BRA Rn). Clavia's own code waits
   nothing (125 code sections of OS 3.03's module types, 5,566 instructions: 0 cycles; it spends 401
   NOPs to get there), so patches of Clavia's modules cost what they did; code written without that
   care needs a fifth more cycles than the table says. New: `g1stalltest` (ctest), the manual's examples and 300 random
