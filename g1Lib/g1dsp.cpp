@@ -2,6 +2,7 @@
 
 #include "mc68k/hdi08.h"
 #include "dsp56kEmu/jit.h"
+#include "dsp56kEmu/pipelinestalls.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -112,6 +113,18 @@ namespace g1
 		// enough: a block ends right after its program-memory write, and blocks are not linked.
 		// G1_VOLATILE_P=1 brings the marks back, only to compare.
 		config.trackVolatilePMemory = std::getenv("G1_VOLATILE_P") != nullptr;
+		// The pipeline's interlocks, the cycles the chip adds to the manual's instruction table when
+		// an instruction needs what an earlier one has not finished writing (cmake/dsp56300/
+		// pipelinestalls.h): a DSP runs out of time here where it does on a G1. G1_STALLS=0 counts
+		// the table alone, as every version before did, to reproduce an older measurement.
+		// G1_STALL_LUA=0 takes LUA out of the instructions whose destination Rn/Nn makes the next
+		// address wait, the one rule the manual states only by listing LUA among the moves.
+		if(const char* v = std::getenv("G1_STALLS"))
+			config.pipelineStalls = std::atoi(v) != 0;
+		else
+			config.pipelineStalls = true;
+		if(const char* v = std::getenv("G1_STALL_LUA"))
+			dsp56k::stalls::luaWrites() = std::atoi(v) != 0;
 		m_dsp.getJit().setConfig(config);
 
 		// Program memory full of RTS: a jump into garbage does not compile odd things.
@@ -380,7 +393,9 @@ namespace g1
 		const uint64_t ins = m_dsp.getInstructionCounter();
 		const uint64_t cyc = m_dsp.getCycles();
 		const auto& regs = m_dsp.regs();
-		const bool same = m_idle.valid && std::memcmp(&m_idle.regs, &regs, sizeof(regs)) == 0;
+		// what the pipeline has pending at this point is part of the state: it decides the next cycles
+		const bool same = m_idle.valid && std::memcmp(&m_idle.regs, &regs, sizeof(regs)) == 0
+			&& m_idle.pipeline == m_dsp.getPipelineStallState();
 		if(!same)
 			m_idle.stable = false;
 		else
@@ -415,6 +430,7 @@ namespace g1
 			m_idle.stable = true;
 		}
 		std::memcpy(&m_idle.regs, &regs, sizeof(regs));
+		m_idle.pipeline = m_dsp.getPipelineStallState();
 		m_idle.instructions = ins;
 		m_idle.cycles = cyc;
 		m_idle.valid = true;

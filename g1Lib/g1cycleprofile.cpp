@@ -4,6 +4,7 @@
 #include "dsp56kEmu/interrupts.h"
 #include "dsp56kEmu/memory.h"
 #include "dsp56kEmu/opcodecycles.h"
+#include "dsp56kEmu/pipelinestalls.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -15,6 +16,7 @@ namespace g1
 		: m_dsp(_dsp), m_startCycles(_dsp.getCycles()), m_startInstructions(_dsp.getInstructionCounter())
 	{
 		const auto& c = m_dsp.getJit().getConfig();
+		m_stalls = c.pipelineStalls;
 		if(c.maxInstructionsPerBlock != 1 || c.linkJitBlocks)
 			throw std::invalid_argument("cycle profiling requires G1_JITBLOCK=1 and unlinked blocks");
 	}
@@ -40,9 +42,28 @@ namespace g1
 		return m_entries.emplace(key, Entry{_pc, op, ext, len, a, b, cost, mnemonic, assembly}).first->second;
 	}
 
+	// With the pipeline's interlocks counted (JitConfig::pipelineStalls), the cycles the instruction
+	// waits, by the model stepped from the state the DSP was in before the block. The JIT's own
+	// count is checked against it in finish(): an error is a block whose cycles the model does not
+	// explain. _again: what a REP's instruction waits in each further round.
+	uint32_t CycleProfile::wait(const Entry& _entry, uint32_t* _again)
+	{
+		if(_again) *_again = 0;
+		if(!m_stalls)
+			return 0;
+		const auto op = dsp56k::stalls::classify(_entry.a, _entry.b, _entry.op, _entry.cost);
+		auto state = dsp56k::stalls::unpack(m_pipeline);
+		const auto extra = static_cast<uint32_t>(op.cycles - _entry.cost);	// OR X1,A  Y1,A0
+		const auto w = dsp56k::stalls::step(state, op) + extra;
+		m_pipeline = dsp56k::stalls::pack(state);
+		if(_again) *_again = dsp56k::stalls::repeatStall(op) + extra;
+		return w;
+	}
+
 	void CycleProfile::begin(const dsp56k::TWord _pc)
 	{
 		m_before = m_dsp.getCycles();
+		m_pipeline = m_dsp.getPipelineStallState();
 		m_first = &decode(_pc);
 		const auto a = m_first->a;
 		m_rep = a == dsp56k::Rep_ea || a == dsp56k::Rep_aa || a == dsp56k::Rep_xxx || a == dsp56k::Rep_S;
@@ -58,12 +79,14 @@ namespace g1
 		begin(_pc);
 	}
 
-	void CycleProfile::add(Entry& _entry, const uint64_t _count)
+	void CycleProfile::add(Entry& _entry, const uint64_t _count, const uint64_t _waited)
 	{
 		_entry.count += _count;
-		_entry.cycles += _count * _entry.cost;
+		_entry.cycles += _count * _entry.cost + _waited;
+		_entry.waited += _waited;
 		m_instructions += _count;
-		m_cycles += _count * _entry.cost;
+		m_cycles += _count * _entry.cost + _waited;
+		m_waited += _waited;
 	}
 
 	void CycleProfile::finish()
@@ -71,22 +94,34 @@ namespace g1
 		if(!m_first) return;
 		const auto elapsed = m_dsp.getCycles() - m_before;
 		const auto accounted = m_cycles;
-		add(*m_first, 1);
-		if(m_rep && m_second && elapsed >= m_first->cost && m_second->cost)
+		const auto firstCost = m_first->cost + wait(*m_first);
+		add(*m_first, 1, firstCost - m_first->cost);
+		if(m_rep && m_second && elapsed >= firstCost && m_second->cost)
 		{
 			// REP's body is counted once by block analysis and then N-1 more times in
 			// the cycle counter. Derive its multiplicity from those emulated cycles,
 			// not the core instruction counter (which currently counts N+2, not N+1).
-			const auto repeats = (elapsed - m_first->cost) / m_second->cost;
+			uint32_t again = 0;
+			const auto once = wait(*m_second, &again);
+			const auto rest = elapsed - firstCost;
+			const auto repeats = rest >= m_second->cost + once ? 1 + (rest - m_second->cost - once) / (m_second->cost + again) : 0;
 			if(m_first->a == dsp56k::Rep_xxx)
 			{
 				const auto encoded = dsp56k::getFieldValue<dsp56k::Rep_xxx, dsp56k::Field_hhhh, dsp56k::Field_iiiiiiii>(m_first->op);
 				if(repeats != (encoded ? encoded : 65536u)) ++m_errors;
 			}
-			add(*m_second, repeats);
+			add(*m_second, repeats, repeats ? once + (repeats - 1) * again : 0);
 		}
-		else if(m_second && elapsed == m_first->cost + m_second->cost)
-			add(*m_second, 1);
+		else if(m_second && elapsed > firstCost)
+		{
+			// the second word of a fast vector, if it ran
+			const auto pipeline = m_pipeline;
+			const auto once = wait(*m_second);
+			if(elapsed == firstCost + m_second->cost + once)
+				add(*m_second, 1, once);
+			else
+				m_pipeline = pipeline;
+		}
 		if(m_cycles - accounted != elapsed) ++m_errors;
 		m_first = m_second = nullptr;
 	}
@@ -114,16 +149,23 @@ namespace g1
 				: std::tie(a->pc, a->op, a->extension) < std::tie(b->pc, b->op, b->extension);
 		});
 		const auto actual = m_dsp.getCycles() - m_startCycles;
-		std::fprintf(_out, "CYCPROF dsp=%u cycles=%llu instructions=%llu core_instructions=%llu cycles_per_instruction=%.6f unaccounted_cycles=%lld errors=%llu\n",
+		// With the pipeline's interlocks counted, each line also says the cycles waited (they are part
+		// of "cycles"; cpi stays the table's). Without, the lines are what they always were.
+		char waited[48] = "";
+		if(m_stalls)
+			std::snprintf(waited, sizeof(waited), " waited_cycles=%llu", static_cast<unsigned long long>(m_waited));
+		std::fprintf(_out, "CYCPROF dsp=%u cycles=%llu instructions=%llu core_instructions=%llu cycles_per_instruction=%.6f unaccounted_cycles=%lld errors=%llu%s\n",
 			_dsp, static_cast<unsigned long long>(actual), static_cast<unsigned long long>(m_instructions),
 			static_cast<unsigned long long>(m_dsp.getInstructionCounter() - m_startInstructions),
 			m_instructions ? double(actual) / m_instructions : 0.0,
-			static_cast<long long>(actual) - static_cast<long long>(m_cycles), static_cast<unsigned long long>(m_errors));
+			static_cast<long long>(actual) - static_cast<long long>(m_cycles), static_cast<unsigned long long>(m_errors), waited);
 		for(const auto* e : entries)
 		{
-			std::fprintf(_out, "CYCPROF_PC dsp=%u pc=%06x op=%06x ext=%06x count=%llu cycles=%llu cpi=%u form_a=%u form_b=%u | %s\n",
+			if(m_stalls)
+				std::snprintf(waited, sizeof(waited), " waited=%llu", static_cast<unsigned long long>(e->waited));
+			std::fprintf(_out, "CYCPROF_PC dsp=%u pc=%06x op=%06x ext=%06x count=%llu cycles=%llu cpi=%u%s form_a=%u form_b=%u | %s\n",
 				_dsp, e->pc, e->op, e->extension, static_cast<unsigned long long>(e->count),
-				static_cast<unsigned long long>(e->cycles), e->cost, unsigned(e->a), unsigned(e->b), e->assembly.c_str());
+				static_cast<unsigned long long>(e->cycles), e->cost, waited, unsigned(e->a), unsigned(e->b), e->assembly.c_str());
 			auto& m = mnemonics[e->mnemonic];
 			m.first += e->count; m.second += e->cycles;
 			for(const auto form : {e->a, e->b})
