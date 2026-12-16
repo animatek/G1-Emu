@@ -342,6 +342,10 @@ int main(int argc, char** argv)
 	// G1_MODEL=expanded: the 8 DSPs of the expansion board; G1_MODEL=micro: the Micro's one (with its own G1_OS).
 	const char* model = std::getenv("G1_MODEL");
 	g1::Microcontroller mc(rom, model && std::string(model) == "expanded" ? g1::g_expandedDsps : model && std::string(model) == "micro" ? g1::g_microDsps : g1::g_regularDsps);
+	// G1_HPTRACE (and G1_HPTRACE_BOOT): the core keeps no host trace unless asked since 381d11a; ask here, or the
+	// file is empty (tests/check_live_add.py and check_morph.py's G1MODS_MORPH_ALL read it in G1-Mods)
+	if(std::getenv("G1_HPTRACE"))
+		mc.setHostTrace(true);
 	mc.setBenchEnabled(bench);
 	// G1_ADCALL=value (hex): every ADC channel at that value from power-on (the Micro's volume is not on the rack's channel).
 	if(const char* all = std::getenv("G1_ADCALL"))
@@ -1355,8 +1359,8 @@ int main(int argc, char** argv)
 			if(atMs > nowMs)
 				run(mc, (atMs - nowMs) * g_ms);
 			nowMs = std::max(nowMs, atMs);
-			if(std::getenv("G1_HPTRACE"))
-				mc.hostTrace().clear();	// G1_HPTRACE: keep the host-port accesses from the first event on
+			if(std::getenv("G1_HPTRACE") && !std::getenv("G1_HPTRACE_BOOT"))
+				mc.hostTrace().clear();	// G1_HPTRACE: keep the host-port accesses from the first event on (G1_HPTRACE_BOOT: from the boot)
 			if(ev.kind == 0)
 				mc.getPcPort().receive(withChecksum({0xf0, 0x33, 0x5c, 0x06, static_cast<uint8_t>(pid), 0x56, static_cast<uint8_t>(events[ev.i].second ? 0 : 1), static_cast<uint8_t>(note)}));
 			else if(ev.kind == 3)
