@@ -1175,7 +1175,7 @@ int main(int argc, char** argv)
 		blocks.clear();
 		capture = true;
 	}
-	else if(const char* mn = std::getenv("G1_MIDINOTE"))
+	else if(const char* mn = std::getenv("G1_MIDINOTE"); mn && !(note >= 0 && (noteAt >= 0.0 || !events.empty())))
 	{
 		const auto ch = static_cast<uint8_t>((std::atoi(mn) - 1) & 0x0f);
 		mc.getSci().write({static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(note), 100});
@@ -1361,7 +1361,15 @@ int main(int argc, char** argv)
 			nowMs = std::max(nowMs, atMs);
 			if(std::getenv("G1_HPTRACE") && !std::getenv("G1_HPTRACE_BOOT"))
 				mc.hostTrace().clear();	// G1_HPTRACE: keep the host-port accesses from the first event on (G1_HPTRACE_BOOT: from the boot)
-			if(ev.kind == 0)
+			if(ev.kind == 0 && std::getenv("G1_MIDINOTE"))
+			{
+				// G1_MIDINOTE: a timed note (--note-at, --note-off-at, --events) through the MIDI IN port too, as
+				// the note without a time is (the Micro's OS plays no note sent as the editor's keyboard message)
+				const auto ch = static_cast<uint8_t>((std::atoi(std::getenv("G1_MIDINOTE")) - 1) & 0x0f);
+				mc.getSci().write({static_cast<uint8_t>((events[ev.i].second ? 0x90 : 0x80) | ch), static_cast<uint8_t>(note),
+					static_cast<uint8_t>(events[ev.i].second ? 100 : 0)});
+			}
+			else if(ev.kind == 0)
 				mc.getPcPort().receive(withChecksum({0xf0, 0x33, 0x5c, 0x06, static_cast<uint8_t>(pid), 0x56, static_cast<uint8_t>(events[ev.i].second ? 0 : 1), static_cast<uint8_t>(note)}));
 			else if(ev.kind == 3)
 			{
