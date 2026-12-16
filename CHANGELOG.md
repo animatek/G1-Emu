@@ -5,6 +5,12 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-16
+
+- [GUI] zombieFredrik, Claude: the scope and the audio output that follows the system's default, carried onto upstream main
+  (which has the Micro model): `KnobMap::typeTable` public again, as the scope's cell map reads it. Checked: g1gui builds
+  on macOS and runs as a Micro with G1-Mods' R25 image. Local branch micro-scope, not pushed.
+
 ## 2026-12-15
 
 - [Audio] Claude: **the JUCE backend follows the system's output** (macOS first; `app/juceaudio.h`).
