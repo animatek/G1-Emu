@@ -49,6 +49,14 @@
 // Everything the G1 sends on the PC Port is collected here before the tool reads or drops it;
 // G1_PCPORT_LOG=file also appends it to that file, raw (the module lights, meters and replies a
 // test never looks at).
+// G1_MIDINOTE's velocity: 127 unless G1_MIDIVEL says (the editor's keyboard note, which the PC Port road plays, is 127
+// to the OS: a Keyboard's Velocity output measured the same as its Gate with it, 2.1 dB below with 100)
+static uint8_t midiVelocity()
+{
+	const char* v = std::getenv("G1_MIDIVEL");
+	return static_cast<uint8_t>(v ? std::atoi(v) & 0x7f : 127);
+}
+
 static void takeTx(g1::Microcontroller& _mc, std::vector<uint8_t>& _out)
 {
 	_mc.getPcPort().takeTx(_out);
@@ -1178,7 +1186,7 @@ int main(int argc, char** argv)
 	else if(const char* mn = std::getenv("G1_MIDINOTE"); mn && !(note >= 0 && (noteAt >= 0.0 || !events.empty())))
 	{
 		const auto ch = static_cast<uint8_t>((std::atoi(mn) - 1) & 0x0f);
-		mc.getSci().write({static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(note), 100});
+		mc.getSci().write({static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(note), midiVelocity()});
 	}
 	// G1_MIDIRAW="b0 07 7f": these bytes go in through the MIDI port before the measurement.
 	if(const char* raw = std::getenv("G1_MIDIRAW"))
@@ -1367,7 +1375,7 @@ int main(int argc, char** argv)
 				// the note without a time is (the Micro's OS plays no note sent as the editor's keyboard message)
 				const auto ch = static_cast<uint8_t>((std::atoi(std::getenv("G1_MIDINOTE")) - 1) & 0x0f);
 				mc.getSci().write({static_cast<uint8_t>((events[ev.i].second ? 0x90 : 0x80) | ch), static_cast<uint8_t>(note),
-					static_cast<uint8_t>(events[ev.i].second ? 100 : 0)});
+					static_cast<uint8_t>(events[ev.i].second ? midiVelocity() : 0)});
 			}
 			else if(ev.kind == 0)
 				mc.getPcPort().receive(withChecksum({0xf0, 0x33, 0x5c, 0x06, static_cast<uint8_t>(pid), 0x56, static_cast<uint8_t>(events[ev.i].second ? 0 : 1), static_cast<uint8_t>(note)}));
