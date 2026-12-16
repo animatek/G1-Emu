@@ -8,8 +8,58 @@ Older entries cite their commit by hand.
 ## 2026-12-13
 
 - [Docs] Claude: **`docs/windows-test-session.md`**, the script for test sessions on Windows in real hosts (REAPER, Cubase trial, Ableton Live trial), natively booted and not in the VM or Wine: a pre-check for Microsoft's Windows MIDI Services fix (microsoft/MIDI#1047, shipped in the 11D update, enabled per PC up to 45 days later) and ten steps covering the reported Windows/Cubase issues. Documentation only; checked against the open issues and `docs/stability.md`.
+- [Bench] zombieFredrik, Claude: **tools that found a start hang of a real G1 that the bench could not
+  show** (a Nord Modular Key with a G1-Mods image hung at a quick power cycle and never in the bench:
+  Musashi starts D0-D7 and A0-A6 at 0 and the bench answers at every address). All off unless asked for.
+  In `g1mc`: `G1_REGPOISON=hex`, D0-D7 and A0-A6 start with that value (a 68331's reset leaves them as
+  they were, so after a quick power cycle they hold remains); `G1_HANGCHECK=1`, the chip selects decoded
+  as the code programs them (CSPAR0/1, CSBARn, CSORn at `$FFFA44`-`$FFFA77`: base, block size, direction,
+  byte lanes), from the reset on: an access none of them answers, a word at an odd address, or the CPU in
+  `bra *` with the interrupts masked (the OS's handler for any unexpected exception) ends the run with a
+  `HANG` line, the chip-select registers and exit code 3 (the boot ROM turns the bus monitor off, so a real
+  G1 stops there for good; the dead-loop test is off during `G1_UPDATE_SYX`, whose utility ends in a loop
+  of its own); `G1_SPWORD=pc:offset`, the word at an offset from the stack pointer each time the PC is
+  there, with d0, d2 and d5 (an argument as it arrives); `G1_UNINIT=lo-hi` / `G1_UNINIT_MS=from-to`, a RAM
+  read of a byte nothing has written since power-on, by code in a PC range or in a window of the boot, and
+  every 500 ms how much of each 64 KB has been written; `G1_STALE=from-to`, a read of a stack byte that was
+  freed and not written since, with who wrote it last and when. In `g1patchtest`: `G1_BEFORE` takes
+  `patch.pch@n` to upload to slot A-D (0-3); `G1_RAMLOAD` fills the RAM through `pokeRam` and not as writes
+  of the CPU's (what the RAM holds at power-on is no bus cycle: it passes the chip-select check before the
+  boot ROM has programmed the RAM's, and counts as unwritten for `G1_UNINIT`). Checked with `G1_HANGCHECK=1` and every register at
+  `a5a5a5a5`: the rack's 3.03, and the Key's boot ROM 1.10 with Clavia's 3.03b, boot and play SimpleOSC
+  at -61.8 dBFS as with the registers at 0; a whole OS update through the Key ROM's utility gives the same
+  flash byte for byte as without the check; a G1-Mods image whose hook used a whole argument word where
+  the OS defines only its low byte stops at `HANG ... read16 fb0022`, starts with the registers at 0, and
+  starts both ways once the hook takes the byte (that image then held on the real Key through quick
+  restarts, where the old one hung). `G1_SPWORD=11aac4:8` shows the word (`a500`-`a503` poisoned),
+  `G1_UNINIT_MS` that the OS never writes about half its RAM by 3 s, `G1_STALE` 13 reads in a run; with
+  `G1_RAMNOISE` 1-3 and with a loaded RAM dump a G1-Mods image starts under the check. `ctest -L g1`: 17
+  pass, 4 skipped (no Micro ROM or OS image here), `g1pchtest` fails here as it does on the commit before this
+  one and on upstream's main `ec96170` (its first case, "The synth did not take packet 1 of 1"). Not checked: the Micro Modular (no ROM of it here), and the other clients than `g1patchtest`.
 
 ## 2026-12-11
+
+- [Bench] zombieFredrik, Claude: **G1-Mods' additions to the test bench, so its whole suite runs on G1-Emu
+  as it is** (until now a local patch in zombieFredrik's workspace). In `g1patchtest`: `G1_HPTRACE`;
+  `G1_WATCH_PC` as a list, with `G1_WATCH_MAX`; an OS update through the boot ROM's update mode
+  (`G1_UPDATE_SYX`, with `G1_FLASH_IN`/`G1_FLASH_OUT` to start from and keep a flash); `--custom-at` (the
+  editor's sub-command $42) and `--delete-module-at` (NME's own message); `G1_RAMLOAD` (an earlier run's
+  `G1_RAMDUMP` in RAM before the boot: a warm start); `G1_BOOTLOG` (the display and the LED rows through
+  the boot); `G1_REPLAY` (a recorded PC Port stream sent before the upload, `G1_REPLAY_MS`,
+  `G1_REPLAY_ONLY`); `w<ms>` in `G1_PREPRESS`; an added module goes as NME sends it (a frame's variant:
+  the frame's type, the subtype among the custom values). In the flash (`g1flash.h`, `g1mc.cpp`): an erase
+  that takes its time (`G1_FLASH_ERASE_MS`, the chip gives its status and can be suspended meanwhile),
+  `G1_FLASH_CHIP=intel` (the 28F008's commands, the OS's type 1), and a `FLASH:` line with what was
+  erased, programmed and read as status; without the variables the flash is as it was. In the app:
+  `audioInputs = 0` in `settings.conf` opens the card's outputs only, so a macOS Bluetooth headset stays
+  at its music rate. `jitprobe` (one instruction sequence as one JIT block and on the interpreter).
+  Left out, since main has them: G1_RAMNOISE (main's, in the core) and the knob displays' moved type
+  table (main's, from the OS's own `movea.l`). Checked: built on macOS (Release, JUCE backend); the
+  bench gives the same output lines as the old local build on SimpleOSC with Clavia's 3.03 and with
+  noise, and on six of G1-Mods' modules; G1-Mods' whole suite (`tests/run_all.py` at `room` 19173d5,
+  `G1_BOOTMS=6000`) against this build: 53 of 55, the two others failing the same on the old build (a
+  CSaw check, and NME data behind a newer commit). A whole ROM with G1-Mods' OS packed needs
+  `G1_BOOTMS` of 4,000 or more: the bench's 1,500 ms for a ROM ends before the OS has unpacked.
 
 - [Docs] Claude: **two FAQ answers from a Cubase user's report** (YouTube, 2026-12-10): in Cubase the editor loses the plugin when Cubase releases the ASIO driver in the background (the setting to untick), and a module that "cuts the sound" is the patch being built again (play a new note) or the patch no longer fitting a DSP. Checked in the bench: adding a SpectralOsc, or an OscA, to a sounding patch silences the held note, and a new note sounds with either.
 - [Panel] Claude: **the knob displays find the type table where the running OS keeps it** (`g1knobs.h`, `typeTable`). They read module and parameter names from the OS's type table at a fixed address, Clavia's; G1-Mods' escape frames move that table to give it room for 256 types (all 183 `movea.l #imm,An` that load it are rewritten), so with such an OS every display said "Nothing assigned" and the knobs did not follow the patch, while the knobs themselves worked. Now the address is the immediate of the OS's own `movea.l` at `$111010` (`$20` up on the 3.03b), with Clavia's address when that instruction is not there. Checked in the window: Clavia's 3.03b shows "OscA / Freq coars" as before; zombieFredrik's `room` OS (48 modules, frames) shows "OscA / Freq coars" and "Acid / Cutoff", one of its own modules.

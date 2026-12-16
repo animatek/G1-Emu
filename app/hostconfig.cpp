@@ -52,6 +52,7 @@ namespace g1app
 			if(key == "audio")				audio = value;
 			else if(key == "gainDb")		gainDb = static_cast<float>(std::atof(value.c_str()));
 			else if(key == "jackConnect")	jackConnect = value != "0";
+			else if(key == "audioInputs")	audioInputs = value != "0";
 			else if(key == "directLink")	directLink = value != "0";
 			else if(key == "rawMidiCard")	rawMidiCard = value;
 			else if(key == "rom")			rom = value;
@@ -168,6 +169,7 @@ namespace g1app
 		  << "audio = " << o.audio << "\n"
 		  << "gainDb = " << o.gainDb << "\n"
 		  << "jackConnect = " << (o.jackConnect ? 1 : 0) << "\n"
+		  << "audioInputs = " << (o.audioInputs ? 1 : 0) << "\n"
 		  << "directLink = " << (o.directLink ? 1 : 0) << "\n"
 		  << "rawMidiCard = " << o.rawMidiCard << "\n"
 		  << "rom = " << o.rom << "\n"

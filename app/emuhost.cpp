@@ -147,7 +147,7 @@ namespace g1app
 			const auto separator = selected.find(": ");
 			const auto type = separator == std::string::npos ? std::string() : selected.substr(0, separator);
 			const auto device = separator == std::string::npos ? selected : selected.substr(separator + 2);
-			m_juceAudio = std::make_unique<JuceAudio>(device, gain, type);
+			m_juceAudio = std::make_unique<JuceAudio>(device, gain, type, m_options.audioInputs);
 			if(m_juceAudio->valid())
 				std::snprintf(buf, sizeof(buf), "%s at %u Hz, %zu outputs, %+.0f dB",
 					m_juceAudio->deviceName().c_str(), m_juceAudio->rate(), m_juceAudio->outputs(), static_cast<double>(gainDb));
@@ -694,11 +694,25 @@ namespace g1app
 			}
 
 			// Emulate until the real clock is reached (at most 2 ms at once)
-			const double elapsed = std::chrono::duration<double>(t0 - start).count();
+			double elapsed = std::chrono::duration<double>(t0 - start).count();
 			const bool racing = fastBoot && !osUp;
 			m_racing.store(racing, std::memory_order_relaxed);
 			const auto limit = mc.ucCycles() + g1::g_ucClock / 500;
-			const auto target = racing ? limit : static_cast<uint64_t>(elapsed * g1::g_ucClock);
+			auto target = racing ? limit : static_cast<uint64_t>(elapsed * g1::g_ucClock);
+			// A stall (the machine slept, a debugger held the process, the loop was starved) leaves
+			// the G1 behind the clock. Replaying the backlog at full speed is minutes at 100 % load
+			// after a night's sleep (the clock keeps counting through it), so more than two seconds
+			// of it is dropped: the clock restarts here and the G1 simply lost that time.
+			if(!racing && osUp && target > mc.ucCycles() + 2 * g1::g_ucClock)
+			{
+				const double lag = static_cast<double>(target - mc.ucCycles()) / g1::g_ucClock;
+				start += std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(lag));
+				elapsed -= lag;
+				target = mc.ucCycles();
+				char msg[96];
+				std::snprintf(msg, sizeof(msg), "stall: %.1f s behind the clock, dropped instead of replayed", lag);
+				logEvent(msg);
+			}
 			while(mc.ucCycles() < target && mc.ucCycles() < limit)
 				mc.exec();
 			if(!osUp)

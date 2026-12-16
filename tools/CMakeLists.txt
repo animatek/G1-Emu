@@ -17,3 +17,6 @@ endif()
 
 add_executable(jitdiff jitdiff.cpp)
 target_link_libraries(jitdiff PRIVATE dsp56kEmu)
+
+add_executable(jitprobe jitprobe.cpp)
+target_link_libraries(jitprobe PRIVATE dsp56kEmu)
