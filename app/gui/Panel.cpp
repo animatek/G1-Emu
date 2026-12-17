@@ -1773,7 +1773,6 @@ namespace g1gui
 		const int right = getWidth() - 12 - 10;	// the tray's edge, less the margin above and below them
 		m_restart.setBounds(right - 28, 15, 28, 28);
 		m_about.setBounds((m_host.canRestart() ? m_restart.getX() - 10 : right) - 80, 15, 80, 28);
-		m_scope.setBounds(m_about.getX() - 10 - 80, 15, 80, 28);
 		m_tipsToggle.setBounds(m_followToggle.getRight() + 10, 15, 120, 28);
 		{
 			int x = m_tipsToggle.getRight() + 20;
@@ -1785,6 +1784,10 @@ namespace g1gui
 				b.setBounds(x, 15, 30, 28);
 				x += 34;
 			}
+			// Between the panel functions' variants and About (78 px at 1200): counted from About alone
+			// it ran under D, which came later.
+			const int end = x - 4, w = 64;
+			m_scope.setBounds((end + m_about.getX() - w) / 2, 15, w, 28);
 		}
 		if(m_synthView.isVisible())
 			m_synthView.setBounds(settingsFrame());

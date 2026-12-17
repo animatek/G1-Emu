@@ -5,6 +5,11 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-17
+
+- [GUI] zombieFredrik, Claude: the Scope button sits between the panel functions' variants (A-D) and About, 64 px
+  wide: counted from About alone it ran under D, which came later. Checked: G1_SNAPSHOTS' drawer picture at 1200.
+
 ## 2026-12-16
 
 - [GUI] zombieFredrik, Claude: the scope and the audio output that follows the system's default, carried onto upstream main
