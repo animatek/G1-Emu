@@ -30,12 +30,13 @@ namespace g1
 			dsp56k::Instruction a, b;
 			uint32_t cost;
 			std::string mnemonic, assembly;
-			uint64_t count = 0, cycles = 0;
+			uint64_t count = 0, cycles = 0, waited = 0;
 		};
 		Entry& decode(dsp56k::TWord _pc);
 		void begin(dsp56k::TWord _pc);
 		void finish();
-		void add(Entry& _entry, uint64_t _count);
+		void add(Entry& _entry, uint64_t _count, uint64_t _waited = 0);
+		uint32_t wait(const Entry& _entry, uint32_t* _again = nullptr);
 
 		dsp56k::DSP& m_dsp;
 		std::map<std::tuple<uint32_t, uint32_t, uint32_t>, Entry> m_entries;
@@ -43,6 +44,8 @@ namespace g1
 		Entry* m_second = nullptr;
 		bool m_rep = false;
 		uint64_t m_before = 0, m_startCycles, m_startInstructions;
-		uint64_t m_cycles = 0, m_instructions = 0, m_errors = 0;
+		uint64_t m_cycles = 0, m_instructions = 0, m_errors = 0, m_waited = 0;
+		bool m_stalls = false;		// JitConfig::pipelineStalls
+		uint32_t m_pipeline = 0;	// what the pipeline had pending before the block, then stepped by wait()
 	};
 }

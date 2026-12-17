@@ -168,6 +168,7 @@ namespace g1
 			bool valid = false, stable = false;
 			uint64_t instructions = 0, cycles = 0, dInstructions = 0, dCycles = 0;
 			dsp56k::DspRegs regs{};
+			uint32_t pipeline = 0;	// DSP::getPipelineStallState()
 		};
 		IdleState m_idle;
 		bool m_idleSkip = true;	// G1_NO_IDLE_SKIP turns it off

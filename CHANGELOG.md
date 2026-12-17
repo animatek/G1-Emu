@@ -5,6 +5,44 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-16
+
+- [DSP] Claude: **the DSP56300's pipeline stalls are counted**, so a DSP runs out of time here where
+  it does on a G1 (`cmake/dsp56300/pipelinestalls.h`, four patches in `cmake/Dsp56300.cmake`;
+  `NOTES.md`, "Pipeline stalls", has the rules one by one). The core charges the manual's Table A-1,
+  which assumes no interlocks; the chip adds a cycle when a move reads an accumulator right after
+  the Data ALU or a move wrote it (3.6.1, 3.6.2.1, A.2.3), two or one when SR is read right after
+  (3.6.2), three, two or one when an address is formed from Rn within three clock cycles of a move
+  to Rn, Nn or Mn (A.2.4), one for R0-R7 as a source after a Tcc that moves an address register
+  (A.2.4), one for a logic instruction with a move into another part of its accumulator. Inside a
+  JIT block the waits are added when it is compiled; across blocks each block leaves what the
+  pipeline has pending and the next one steps the model from it, so any block layout counts the
+  same. **On by default. `G1_STALLS=0` counts the table alone**, the generated code and every output
+  as before; `G1_STALL_LUA=0` takes LUA out of the moves that make an address wait (the one rule
+  nothing confirms). Not counted: the manual's program-flow delays (A.2.6: a conditional branch not
+  taken costs a cycle), address use by instructions that are not moves (BSET through Rn, BRA Rn). Clavia's own code waits
+  nothing (125 code sections of OS 3.03's module types, 5,566 instructions: 0 cycles; it spends 401
+  NOPs to get there), so patches of Clavia's modules cost what they did; code written without that
+  care needs a fifth more cycles than the table says. New: `g1stalltest` (ctest), the manual's examples and 300 random
+  sequences in six block layouts; `dspstalls`, what a piece of code waits and why; `waited=` in the
+  cycle profile, which now checks every block's cycles against the model. Checked: `g1stalltest`,
+  30 cases, each the manual's figure; the cycle profile of the case a real Key and G1-Emu differed
+  on (six Organ voices and a Rotary from G1-Mods on DSP 0, clean on the Key at five voices, noisy at
+  six): 0 blocks charged differently from the model in 113 M instructions, 135.2 cycles a sample
+  waited at five voices (853 of 864 busy, was 718: no sample clock lost, the WAV the same bytes as
+  without stalls) and 965 needed at six (DSP 0 loses 24,516 sample clocks, plays 11 % slow and
+  30 dB noisier between 5 and 20 kHz; without stalls, as before, clean); BellsMorph on OS 3.03b,
+  DSPs at 857 to 860 of 864: 0 cycles waited; `SimpleOSC.pch`: the WAV the same bytes with the
+  stalls on, off and in the build before, the bench's report the same with them on and off; of 54
+  patches for Clavia's modules 41 the same bytes and 13 not, no sample clock lost in any (in the
+  one looked into the only cycle waited in the whole run is one in a DSP's start-up code, which
+  moves that DSP against the others); with `G1_STALLS=0` the cycle profile is line for line the
+  build before's; ctest with the stalls on and off: 16 pass, `g1presetstest` skips (no flash with
+  banks in a clean settings directory). Speed 1 to 3 % lower
+  (SimpleOSC 5.89 to 5.76 times real time, the Organ patch 5.68 to 5.52). Built and run on macOS
+  arm64 only: the x86-64 JIT path uses the same emitter calls and has not run; the interpreter's
+  path (a build without the JIT) is compiled, not run.
+
 ## 2026-12-13
 
 - [Docs] Claude: **`docs/windows-test-session.md`**, the script for test sessions on Windows in real hosts (REAPER, Cubase trial, Ableton Live trial), natively booted and not in the VM or Wine: a pre-check for Microsoft's Windows MIDI Services fix (microsoft/MIDI#1047, shipped in the 11D update, enabled per PC up to 45 days later) and ten steps covering the reported Windows/Cubase issues. Documentation only; checked against the open issues and `docs/stability.md`.
