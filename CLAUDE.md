@@ -5,7 +5,7 @@ emulated 68331 and emulated DSP56303s, played from **Animatek NME** (`../Nomad20
 were the real synth. Working name: the product has no final name yet, and it is better if it does
 not carry "Nord" or "Clavia", which are trademarks.
 
-It is a separate project from `../Elektron-Emu/` (MM Voice). They share neither build nor ROMs.
+It is a separate project from `Elektron-Emu` (MM Voice, archived in `/mnt/SPEED/ARCHIVE/Elektron-Emu/`). They share neither build nor ROMs.
 
 ## Status
 
