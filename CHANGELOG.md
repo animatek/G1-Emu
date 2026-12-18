@@ -5,6 +5,18 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-18
+
+- [Bench] zombieFredrik, Claude: **host trace on demand and timed notes through MIDI IN** (PR #99).
+  `G1_HPTRACE=1` turns the core's host-port trace back on in `g1patchtest` (off by default since
+  381d11a, so the trace file came out empty); `G1_HPTRACE_BOOT` keeps it on from the boot, with room for
+  2,000,000 accesses. `G1_MIDINOTE=1` sends a timed note (`--note-at`, `--note-off-at`, `--events`) through
+  the MIDI IN port instead of the PC Port, and no note at the start: a Micro plays no note sent as the
+  editor's keyboard message (G1-Mods' Micro checks need it). Such a note plays at velocity 127
+  (`G1_MIDIVEL` changes it), as the PC Port's keyboard note reaches the OS: a Keyboard module's Velocity
+  output measured equal to its Gate at 127, 2.1 dB under at 100. Nothing changes unless a variable is set.
+  Checked by CI on Linux, Linux arm64, Windows and macOS.
+
 ## 2026-12-13
 
 - [Docs] Claude: **`docs/windows-test-session.md`**, the script for test sessions on Windows in real hosts (REAPER, Cubase trial, Ableton Live trial), natively booted and not in the VM or Wine: a pre-check for Microsoft's Windows MIDI Services fix (microsoft/MIDI#1047, shipped in the 11D update, enabled per PC up to 45 days later) and ten steps covering the reported Windows/Cubase issues. Documentation only; checked against the open issues and `docs/stability.md`.

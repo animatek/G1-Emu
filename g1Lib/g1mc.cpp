@@ -476,7 +476,7 @@ namespace g1
 
 	void Microcontroller::traceHost(const uint32_t _addr, const bool _write, const uint32_t _value)
 	{
-		if(m_traceHostOn && m_hostTrace.size() < 200000)
+		if(m_traceHostOn && m_hostTrace.size() < 2000000)
 			m_hostTrace.push_back({_addr, _value, getPC(), _write, 0});
 	}
 
