@@ -110,7 +110,14 @@ namespace
 
 int main()
 {
-	setenv("G1_THREADS", "0", 0);	// unless asked otherwise
+	if(!std::getenv("G1_THREADS"))	// unless asked otherwise
+	{
+#ifdef _WIN32
+		_putenv_s("G1_THREADS", "0");
+#else
+		setenv("G1_THREADS", "0", 1);
+#endif
+	}
 
 	const char* pch = std::getenv("G1_PCH");
 	juce::File file(pch ? juce::File::getCurrentWorkingDirectory().getChildFile(pch) : juce::File(G1_SOURCE_DIR "/SimpleOSC.pch"));

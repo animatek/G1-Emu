@@ -5,6 +5,12 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-18
+
+- [Tests] zombieFredrik, Claude: `g1probetest` builds on Windows: it set `G1_THREADS` with POSIX `setenv`, which
+  MSVC lacks (C3861, PR #100's Windows CI); now `_putenv_s` there, as `jitfailtest` does, and only when
+  `G1_THREADS` is not set already. Checked: `g1probetest` on macOS, all ok with a clean HOME.
+
 ## 2026-12-17
 
 - [GUI] zombieFredrik, Claude: the Scope button sits between the panel functions' variants (A-D) and About, 64 px
