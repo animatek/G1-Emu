@@ -198,6 +198,7 @@ the four outputs and the links between DSPs; it also has probes for the panel (s
 | `app/g1run.cpp`, `g1.sh` | The console front end. |
 | `app/gui/`, `g1gui.sh` | `g1gui`: the window with the panel. |
 | `app/gui/Settings.*` | The settings window: ROM, audio driver and device, level, raw MIDI card. |
+| `app/gui/Scope.*`, `g1Lib/g1probe.h`, `g1Lib/g1cells.h` | The scope (the standalone's): the outputs and four probes on any DSP word, read once a sample by `Dsp::probe()`, picked by module output (`CellMap`: where the OS put each module's cells) and aligned to the outputs; `g1probetest` checks the map, the latencies, and that it reads what the audio gets and changes nothing. |
 | `app/plugin/` | The VST3 (`g1plugin`): `Processor`, `Editor` (the same `Panel`, through `PanelHost`), and `runner.*`, which paces the engine by the host's blocks. `g1runnertest` tests the runner without a DAW. |
 | `app/slotkeeper.*` | `SlotKeeper`: what each slot holds, read from the OS over the PC Port and uploaded back after a restore (#25). `g1slotkeepertest` tests it against an emulated G1. |
 | `app/romfinder.*`, `g1Lib/g1rom.h` | Where the ROM comes from, and whether a file is the right one. |

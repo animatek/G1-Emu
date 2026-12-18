@@ -48,7 +48,7 @@ namespace g1
 		// Link delay between DSPs, in blocks. The threads sync every ~4,000 cycles (about 5
 		// blocks): the receiver takes the block from g_linkLatency blocks ago, which has surely
 		// arrived. On the hardware it is less than a block; here it is ~83 us per DSP.
-		constexpr uint64_t g_linkLatency = 8;
+		constexpr uint64_t g_linkLatency = Dsp::LinkLatency;
 		// First instruction of the OS's idle loop (skipIdle).
 		constexpr dsp56k::TWord g_idlePc = 0x16c;
 		// Each ESSI's receive DMA writes into a 9-word ring: X:$6C0 (ESSI0) and X:$6C9 (ESSI1).
@@ -309,6 +309,8 @@ namespace g1
 						m_inputProvider(m_input[1], m_input[0]);	// L comes in on ESSI1 and R on ESSI0
 					if(m_blockCallback)
 						tapBlock();
+					if(auto* probe = m_probe.load(std::memory_order_acquire))
+						probe->sample(m_dsp.memory(), before / g_cyclesPerFrame);
 					if(m_next)
 						tapLink(before / g_cyclesPerFrame);
 					// IRQD is a pin: a request that arrives while the last one is still pending
