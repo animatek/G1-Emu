@@ -77,6 +77,7 @@ Type: files; Name: "{localappdata}\Programs\Common\CLAP\G1-Emu Micro.clap"; Comp
 [Files]
 Source: "{#PackageDir}\G1-Emu.exe"; DestDir: "{app}"; Components: standalone; Flags: ignoreversion
 Source: "{#PackageDir}\g1run.exe"; DestDir: "{app}"; Components: standalone; Flags: ignoreversion
+Source: "{#PackageDir}\g1midicheck.exe"; DestDir: "{app}"; Components: standalone; Flags: ignoreversion
 Source: "{#PackageDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PackageDir}\WINDOWS.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PackageDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion

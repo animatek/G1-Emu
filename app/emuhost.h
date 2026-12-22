@@ -125,7 +125,9 @@ namespace g1app
 		void launch();
 		void wireEngine();
 		bool bindRawMidi(std::string& _log);
-		void saveFlash();
+		// False when it is still to be saved: the write failed or, with _wait false, another G1 has the file.
+		bool saveFlash(bool _wait = true);
+		std::string m_saveProblem;	// the last failure logged, so a retry does not repeat it
 		void finishWav();
 
 		std::unique_ptr<Engine> m_engine;

@@ -336,6 +336,11 @@ namespace g1plugin
 		std::atomic<bool> m_syncBusy{false};
 		bool m_flashPending = false;			// written since the last sync
 		uint32_t m_flashWritesSeen = 0, m_flashChangedAt = 0;
+		// A save that failed is tried again, with the Stores it was to replay: 10 s later, then twice as
+		// long each time up to 5 min (a replay runs a G1 of its own), and once more on closing.
+		std::vector<g1app::SharedBanks::Store> m_unsavedStores;	// m_syncThread's while it runs
+		std::atomic<bool> m_saveFailed{false};
+		uint32_t m_retryFrom = 0, m_retryWait = 0;	// message thread; no wait: 0
 		std::vector<uint8_t> m_engineOs;		// what the engine was built with, for a replay
 		uint32_t m_engineDsps = 0;
 		static constexpr uint32_t SyncQuietMs = 1500;

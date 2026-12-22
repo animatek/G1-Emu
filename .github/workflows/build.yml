@@ -56,6 +56,7 @@ jobs:
             os: windows-latest
             backend: juce
             artifact: windows-x86_64
+            extra_cmake: -DG1_FETCH_WINDOWS_MIDI=ON
 
     steps:
       - uses: actions/checkout@v4
@@ -188,6 +189,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
           Copy-Item build/app/Release/g1run.exe package/
+          Copy-Item build/app/Release/g1midicheck.exe package/
           Copy-Item build/app/gui/g1gui_artefacts/Release/G1-Emu.exe package/
           Copy-Item -Recurse build/app/plugin/g1plugin_artefacts/Release/VST3/G1-Emu.vst3 package/
           Copy-Item build/app/plugin/g1plugin_artefacts/Release/CLAP/G1-Emu.clap package/

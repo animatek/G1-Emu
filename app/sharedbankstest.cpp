@@ -130,6 +130,7 @@ namespace
 		case g1app::SharedBanks::Sync::Written: return "written";
 		case g1app::SharedBanks::Sync::Unchanged: return "unchanged";
 		case g1app::SharedBanks::Sync::Behind: return "behind";
+		case g1app::SharedBanks::Sync::Busy: return "busy";
 		default: return "failed";
 		}
 	}
@@ -210,6 +211,14 @@ int main()
 	check(stores.size() == 1 && stores[0].bank == 0 && stores[0].position == 1, "only the completed Store is selected for replay");
 	s = sb.sync(b.mc().getFlash().data(), false, note);
 	check(s == g1app::SharedBanks::Sync::Behind, std::string("B stores into 1:2 and syncs: ") + syncName(s) + " (A wrote since)");
+	{
+		// A disk that refuses the write once: the stores must be reported as worth another try.
+		std::filesystem::create_directory(path + ".tmp");
+		bool again = false;
+		const bool in = sb.replay(rom, os, dsps, b.mc().getFlash().data(), stores, note, &again);
+		std::filesystem::remove(path + ".tmp");
+		check(!in && again, "a replay that cannot be written asks to be tried again: " + note);
+	}
 	const bool replayed = sb.replay(rom, os, dsps, b.mc().getFlash().data(), stores, note);
 	std::printf("     replay: %s\n", note.c_str());
 	check(replayed, "B's store is replayed into the shared memory");

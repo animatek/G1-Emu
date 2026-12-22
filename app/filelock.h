@@ -15,6 +15,7 @@
 #	endif
 #	include <windows.h>
 #else
+#	include <cerrno>
 #	include <fcntl.h>
 #	include <sys/file.h>
 #	include <unistd.h>
@@ -37,11 +38,15 @@ namespace g1app
 			{
 				OVERLAPPED o{};
 				m_locked = LockFileEx(m_handle, LOCKFILE_EXCLUSIVE_LOCK | (_wait ? 0 : LOCKFILE_FAIL_IMMEDIATELY), 0, 1, 0, &o) != 0;
+				m_busy = !m_locked && GetLastError() == ERROR_LOCK_VIOLATION;
 			}
 #else
 			m_fd = ::open(_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
 			if(m_fd >= 0)
+			{
 				m_locked = ::flock(m_fd, LOCK_EX | (_wait ? 0 : LOCK_NB)) == 0;
+				m_busy = !m_locked && (errno == EWOULDBLOCK || errno == EAGAIN);
+			}
 #endif
 		}
 		~FileLock()
@@ -66,6 +71,7 @@ namespace g1app
 #endif
 		}
 		bool locked() const { return m_locked; }
+		bool busy() const { return m_busy; }	// another owner, as opposed to a filesystem error
 		FileLock(const FileLock&) = delete;
 		FileLock& operator=(const FileLock&) = delete;
 	private:
@@ -75,5 +81,6 @@ namespace g1app
 		int m_fd = -1;
 #endif
 		bool m_locked = false;
+		bool m_busy = false;
 	};
 }

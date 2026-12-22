@@ -36,6 +36,65 @@ int main()
 	check(ring.pop(frame) && frame[0] == 6, "last retained frame");
 	check(ring.push({7}) && ring.skip(100) == 1, "skip limited to available");
 
+	// An in-place device must capture its inputs even when the output is buffering.
+	g1app::AudioBridge device(1);
+	device.setRate(96000);
+	float samples[] = {0.25f, -0.5f, 0.75f};
+	float* channels[] = {samples};
+	device.render(channels, 1, channels, 1, 3);
+	int32_t left, right;
+	device.pullInput(left, right);
+	for(const auto expected : {0.25f, -0.5f, 0.75f})
+	{
+		device.pullInput(left, right);
+		check(left == static_cast<int32_t>(expected * 8388607) && !right, "preserve in-place device input");
+	}
+	check(samples[0] == 0 && samples[1] == 0 && samples[2] == 0, "mute during prefill");
+
+	// The output crosses the end of the ring and falls short of the request.
+	g1app::AudioBridge small(1, 4);
+	small.setRate(96000);
+	for(int i = 1; i <= 5; ++i)
+		small.push(i, -i, i * 2, -i * 2);
+	check(small.skip(3) == 3, "make room across wrap");
+	small.push(6, -6, 12, -12);
+	small.push(7, -7, 14, -14);
+	float output[] = {42, 42, 42, 42, 42};
+	float* outs[] = {nullptr, output};
+	check(small.pull(outs, 2, 1, 4) == 3 && !small.queued(), "partial wrapped pull");
+	check(output[0] == 42 && output[4] == 42, "leave prefix and missing frames untouched");
+	check(output[1] == -3 / 8388608.0f && output[2] == -5 / 8388608.0f && output[3] == -6 / 8388608.0f,
+		"wrapped output order after overflow");
+
+	// Capture input with an offset across the wrap, dropping only the excess.
+	const float input[] = {0, 0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f};
+	const float* ins[] = {nullptr, input};
+	small.pushInputs(ins, 2, 1, 3);
+	small.pullInput(left, right);
+	small.pullInput(left, right);
+	small.pushInputs(ins, 2, 4, 4);
+	for(size_t i = 2; i <= 6; ++i)
+	{
+		small.pullInput(left, right);
+		check(!left && right == static_cast<int32_t>(input[i] * 8388607), "wrapped input order");
+	}
+
+	// An underrun plays the available prefix, silences the rest and counts one gap
+	// until the prefill has recovered. Channels past the four back-panel outs stay silent.
+	g1app::AudioBridge paced(1);
+	paced.setRate(96000);
+	for(int i = 0; i < 2884; ++i)
+		paced.push(4194304, 0, 0, 0);
+	float mainOut[4]{}, extra[] = {1, 1, 1, 1};
+	float* deviceOut[] = {mainOut, nullptr, nullptr, nullptr, extra};
+	paced.render(deviceOut, 5, nullptr, 0, 4);
+	check(mainOut[1] == 0.5f && extra[0] == 0 && extra[3] == 0, "prefill and extra channels");
+	check(paced.skip(2878) == 2878, "leave a short block");
+	paced.render(deviceOut, 5, nullptr, 0, 4);
+	check(mainOut[1] == 0.5f && mainOut[2] == 0 && mainOut[3] == 0, "partial device block");
+	paced.render(deviceOut, 5, nullptr, 0, 4);
+	check(paced.xruns() == 1 && mainOut[0] == 0, "one xrun while refilling");
+
 	// A host block of 32768 frames at 48 kHz makes the runner's 5 ms look-ahead exceed
 	// the old fixed output ring. The bridge must hold every frame up to that target.
 	g1app::AudioBridge largeBlock(1, 32768 + 240 + 32);
@@ -62,6 +121,26 @@ int main()
 		next += concurrent.skip(7);
 	}
 	producer.join();
+
+	// Unequal batch sizes force both sides to cross the wrap and handle short runs.
+	std::thread writer([&] {
+		for(size_t i = 0; i < count;)
+		{
+			const auto n = concurrent.write(std::min<size_t>(31, count - i),
+				[&](size_t k, auto& f) { f[0] = static_cast<float>(i + k); });
+			i += n;
+			if(!n) std::this_thread::yield();
+		}
+	});
+	for(size_t i = 0; i < count;)
+	{
+		const auto n = concurrent.read(43, [&](size_t k, const auto& f) {
+			check(f[0] == static_cast<float>(i + k), "concurrent batch FIFO order");
+		});
+		i += n;
+		if(!n) std::this_thread::yield();
+	}
+	writer.join();
 
 	// Both input entry points must reject non-finite samples and bound finite extremes.
 	for(const bool render : {false, true})

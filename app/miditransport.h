@@ -6,7 +6,7 @@
 //
 //   AlsaMidi     alsamidi.h      Linux, ALSA sequencer ports (the native backend)
 //   JuceMidi     jucemidi.h      macOS CoreMIDI, Windows and Linux through JUCE
-//   WindowsMidi  windowsmidi.h   Windows MIDI Services, opt-in and experimental
+//   WindowsMidi  windowsmidi.h   Windows MIDI Services when available
 //
 // The one place that chooses between them is makeMidiTransport() (miditransport.cpp). A new way to
 // reach the emulator, such as a local socket straight from the editor, is a new class here and one
@@ -21,7 +21,7 @@ namespace g1app
 {
 	// The system MIDI devices the user chose by hand to stand in for one port's two directions,
 	// by name. Empty means "make the port ourselves". Only the JUCE backend has any use for it:
-	// it is the patch for Windows while Windows MIDI Services cannot own ports (jucemidi.h).
+	// it honours pre-existing connections on Windows too (jucemidi.h).
 	struct PortDevices
 	{
 		std::string out, in;
@@ -70,5 +70,5 @@ namespace g1app
 	// The transport this build uses. Null when there is none at all (the ALSA sequencer would not
 	// open), with the reason in _log; the emulator cannot run without one. A transport that opened
 	// but cannot make its ports still comes back, and says so in describe().
-	std::unique_ptr<MidiTransport> makeMidiTransport(const char* _clientName, std::string& _log);
+	std::unique_ptr<MidiTransport> makeMidiTransport(const char* _clientName, std::string& _log, bool _manualDevices = false);
 }

@@ -4,28 +4,26 @@
 #ifdef G1_BACKEND_JUCE
 #ifdef G1_WINDOWS_MIDI
 #include "windowsmidi.h"
-#else
-#include "jucemidi.h"
 #endif
+#include "jucemidi.h"
 #else
 #include "alsamidi.h"
 #endif
 
 namespace g1app
 {
-	std::unique_ptr<MidiTransport> makeMidiTransport(const char* _clientName, std::string& _log)
+	std::unique_ptr<MidiTransport> makeMidiTransport(const char* _clientName, std::string& _log, const bool _manualDevices)
 	{
+		(void)_manualDevices;
 #ifdef G1_BACKEND_JUCE
 #ifdef G1_WINDOWS_MIDI
-		// Windows MIDI Services. When the service cannot be reached the transport still comes
-		// back: the emulator runs without MIDI, and describe() gives the reason.
-		auto midi = std::make_unique<WindowsMidi>(_clientName);
-		if(!midi->valid())
-			_log += "Windows MIDI Services: " + midi->error() + "\n";
-		return midi;
-#else
-		return std::make_unique<JuceMidi>(_clientName);
+		// Never replace a user's saved device choices. With no choices, a machine
+		// without the system API still has the keyboard, NME and the DAW's track.
+		if(!_manualDevices)
+			return std::make_unique<WindowsMidi>(_clientName);
 #endif
+		(void)_log;
+		return std::make_unique<JuceMidi>(_clientName);
 #else
 		auto midi = std::make_unique<AlsaMidi>(_clientName);
 		if(!midi->valid())

@@ -180,7 +180,7 @@ namespace g1app
 		m_behind = false;
 	}
 
-	SharedBanks::Sync SharedBanks::sync(const std::vector<uint8_t>& _flash, const bool _withOs, std::string& _note)
+	SharedBanks::Sync SharedBanks::sync(const std::vector<uint8_t>& _flash, const bool _withOs, std::string& _note, const bool _wait)
 	{
 		const auto mine = patchArea(_flash);
 		if(mine.empty())
@@ -189,9 +189,11 @@ namespace g1app
 		// others did meanwhile (the standalone closing after a plugin stored must not count as behind).
 		if(!m_base.empty() && mine == m_base)
 			return Sync::Unchanged;
-		FileLock lock(m_path + ".lock");
+		FileLock lock(m_path + ".lock", _wait);
 		if(!lock.locked())
 		{
+			if(lock.busy())
+				return Sync::Busy;
 			_note = "the shared memory " + m_path + " could not be locked";
 			return Sync::Failed;
 		}
@@ -230,8 +232,10 @@ namespace g1app
 	}
 
 	bool SharedBanks::replay(const std::vector<uint8_t>& _rom, const std::vector<uint8_t>& _os, const uint32_t _dspCount,
-		const std::vector<uint8_t>& _flash, const std::vector<Store>& _stores, std::string& _note)
+		const std::vector<uint8_t>& _flash, const std::vector<Store>& _stores, std::string& _note, bool* _again)
 	{
+		if(_again)
+			*_again = false;
 		if(_stores.empty())
 			return true;
 		std::vector<std::vector<std::vector<uint8_t>>> patches;
@@ -259,6 +263,8 @@ namespace g1app
 		if(!lock.locked() || !readFile(m_path, file))
 		{
 			_note = "the shared memory " + m_path + " could not be read to store into it";
+			if(_again)
+				*_again = true;
 			return false;
 		}
 		Engine engine(_rom, _os, _dspCount, true);
@@ -342,6 +348,8 @@ namespace g1app
 		std::copy(d.begin() + static_cast<long>(Engine::OsBytes), d.end(), out.begin() + static_cast<long>(Engine::OsBytes));
 		if(!writeFile(m_path, out))
 		{
+			if(_again)
+				*_again = true;
 			_note = "the shared memory " + m_path + " could not be written";
 			return false;
 		}

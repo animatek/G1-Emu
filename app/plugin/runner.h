@@ -99,7 +99,21 @@ namespace g1app
 		// Audio thread. First the block's MIDI (offsets within the block), then the block itself.
 		// Only short messages: SysEx from the track is not passed on in this version.
 		void queueMidi(uint32_t _offset, const uint8_t* _data, size_t _size);
-		void process(float* const* _outs, size_t _numOuts, const float* const* _ins, size_t _numIns, size_t _frames, bool _offline);
+		// One deadline for an entire host callback, even when the clock or FX input makes us
+		// split it. Internal slices are never evidence that the DAW is prefetching.
+		struct Block
+		{
+			bool offline = false;
+			std::chrono::steady_clock::time_point deadline{};
+			bool waited = false;
+		};
+		Block beginBlock(size_t _frames, bool _offline);
+		void processSlice(float* const* _outs, size_t _numOuts, const float* const* _ins, size_t _numIns, size_t _frames, Block& _block);
+		void process(float* const* _outs, size_t _numOuts, const float* const* _ins, size_t _numIns, size_t _frames, bool _offline)
+		{
+			auto block = beginBlock(_frames, _offline);
+			processSlice(_outs, _numOuts, _ins, _numIns, _frames, block);
+		}
 
 		void setGainDb(float _gainDb);
 

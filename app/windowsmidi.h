@@ -13,11 +13,13 @@ namespace g1app
 	class WindowsMidi final : public MidiTransport
 	{
 	public:
-		explicit WindowsMidi(const char* clientName);
+		enum class Ports { PcOnly, Both };
+		explicit WindowsMidi(const char* clientName, Ports ports = Ports::Both);
 		~WindowsMidi() override;
-		bool valid() const;
+		bool serviceAvailable() const;
 		bool virtualPorts() const;
-		const std::string& error() const;
+		std::string error() const;
+		std::string portListName(int index) const override;
 		// The ports are always our own: a manual device choice has no meaning here.
 		int addPort(const char* name, const PortDevices& = {}) override;
 		void poll(std::vector<std::vector<uint8_t>>& perPort) override;

@@ -1,19 +1,16 @@
 #pragma once
 
 // What the log needs to say where a "no sound" comes from (issue #65): the machine, and, a
-// moment after MIDI arrives, how far the sound gets through the four DSPs. Shared by the
+// moment after MIDI arrives, how far the sound gets through the DSPs. Shared by the
 // standalone (EmuHost) and the plugin (Runner), which both write through hostlog.h.
+
+#include "g1Lib/g1mc.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
 #include <string>
-
-namespace g1
-{
-	class Microcontroller;
-}
 
 namespace g1app
 {
@@ -27,7 +24,7 @@ namespace g1app
 	class HealthProbe
 	{
 	public:
-		// DSP 3's thread, every output sample (DC already removed): outputs 1 and 2.
+		// The last DSP's thread, every output sample (DC already removed): outputs 1 and 2.
 		void output(int32_t _o1, int32_t _o2)
 		{
 			const int32_t a = std::max(_o1 < 0 ? -_o1 : _o1, _o2 < 0 ? -_o2 : _o2);
@@ -43,6 +40,6 @@ namespace g1app
 		std::atomic<int32_t> m_peak{0};
 		bool m_pending = false, m_any = false;
 		uint64_t m_dueMs = 0, m_lastMs = 0;
-		std::array<uint64_t, 4> m_misses{};
+		std::array<uint64_t, g1::g_maxDsps> m_misses{};	// one per DSP: an Expanded has eight
 	};
 }

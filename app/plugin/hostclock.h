@@ -15,6 +15,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 namespace g1app
 {
@@ -27,12 +28,31 @@ namespace g1app
 			uint8_t size;
 			uint8_t bytes[3];
 		};
+
+		// Release builds use fast math, which may optimise std::isfinite away. Check the
+		// representation before doing time arithmetic or converting a host value to an index.
+		static bool finite(const double _v)
+		{
+			uint64_t bits;
+			static_assert(sizeof(bits) == sizeof(_v));
+			std::memcpy(&bits, &_v, sizeof(bits));
+			return (bits & 0x7ff0000000000000ull) != 0x7ff0000000000000ull;
+		}
+
+		static bool validPosition(const double _bpm, const double _ppq, const double _rate)
+		{
+			// A tick per sample is already well above the MIDI wire rate. Keep a tick
+			// representable as both an exact integer in double and a signed counter.
+			return finite(_bpm) && finite(_ppq) && finite(_rate) && _rate > 0.0
+				&& _bpm > 0.0 && _bpm <= 2.5 * _rate && std::abs(_ppq) < 1.0e14;
+		}
+
 		// One host block: whether the transport runs, its tempo and its position in quarter notes
 		// at the block's first frame. Send each event in order, without a block-sized buffer.
 		template<typename Emit>
 		void process(const bool _playing, const double _bpm, const double _ppq, const uint32_t _frames, const double _rate, Emit&& _emit)
 		{
-			if(!_playing || !std::isfinite(_bpm) || !(_bpm > 0) || !std::isfinite(_ppq) || !(_rate > 0) || _frames == 0)
+			if(!_playing || !validPosition(_bpm, _ppq, _rate) || _frames == 0)
 			{
 				if(m_playing)
 					_emit(Event{0, 1, {0xfc}});
@@ -50,7 +70,7 @@ namespace g1app
 					_emit(Event{0, 1, {0xfa}});
 				else
 				{
-					const auto sixteenth = static_cast<uint32_t>(std::floor(_ppq * 4.0 + 1e-6)) & 0x3fff;
+					const auto sixteenth = static_cast<uint64_t>(std::floor(_ppq * 4.0 + 1e-6)) & 0x3fff;
 					_emit(Event{0, 3, {0xf2, static_cast<uint8_t>(sixteenth & 0x7f), static_cast<uint8_t>(sixteenth >> 7)}});
 					_emit(Event{0, 1, {0xfb}});
 				}

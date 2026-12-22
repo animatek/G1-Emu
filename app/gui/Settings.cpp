@@ -8,7 +8,7 @@
 #include "romfinder.h"
 #ifdef G1_BACKEND_JUCE
 #include "juceaudio.h"
-#if defined(_WIN32) && !defined(G1_WINDOWS_MIDI)
+#if defined(_WIN32)
 #include "jucemidi.h"
 #endif
 #endif
@@ -51,9 +51,8 @@ namespace g1gui
 		constexpr int g_colW = 430, g_colGap = 40, g_width = 2 * g_colW + g_colGap;
 		constexpr int g_rightX = g_colW + g_colGap;
 		constexpr int g_audioY = 184, g_belowY = 360, g_bottomY = 462, g_height = g_bottomY + g_rowH;
-		// The manual MIDI pairing patch (Windows, until Windows MIDI Services can own ports;
-		// jucemidi.h) adds four device rows to the MIDI column, under a longer note.
-#if defined(_WIN32) && defined(G1_BACKEND_JUCE) && !defined(G1_WINDOWS_MIDI)
+		// Manual device selection remains available with either Windows backend.
+#if defined(_WIN32) && defined(G1_BACKEND_JUCE)
 		constexpr int g_midiInfoH = 92;
 		constexpr int g_keyboardY = g_headingH + g_midiInfoH + 6 + 4 * (g_rowH + g_gap) + 8;	// its heading, under the four device rows
 #else
@@ -223,15 +222,15 @@ namespace g1gui
 		m_midiInfo.setJustificationType(juce::Justification::topLeft);
 		m_midiInfo.setText("PC Port: connect the editor here (input and output).\n"
 			"MIDI: connect the DAW or keyboard here.\n"
-#if defined(_WIN32) && !defined(G1_WINDOWS_MIDI)
-			"Windows cannot create these as owned ports yet (Microsoft/MIDI issue #1047): pick a "
-			"loopback driver's ports below (e.g. loopMIDI) and pick the same ones in the editor.",
+#if defined(_WIN32)
+			"NME connects directly. Leave all four on Automatic for native ports where supported. "
+			"Choosing devices switches to manual routing after restart.",
 			juce::dontSendNotification);
 #else
 			"Port creation is automatic; check the running status below.", juce::dontSendNotification);
 #endif
 		addAndMakeVisible(m_midiInfo);
-#if defined(_WIN32) && !defined(G1_WINDOWS_MIDI)
+#if defined(_WIN32)
 		{
 			// Matches a saved name against what the system has right now, keeping it selected
 			// (with a "(not found)" marker) even if the loopback driver is not running yet.
@@ -239,7 +238,7 @@ namespace g1gui
 				const std::string& _selected)
 			{
 				_box.clear(juce::dontSendNotification);
-				_box.addItem("Automatic (owned port)", 1);
+				_box.addItem("Automatic", 1);
 				int id = 2;
 				for(const auto& d : _devices)
 					_box.addItem(d, id++);
@@ -547,7 +546,7 @@ namespace g1gui
 		o.jackConnect = m_jackConnect.getToggleState();
 		o.rawMidiCard = m_rawEnabled.getToggleState() ? m_rawCard.getText().trim().toStdString() : std::string();
 		o.showDisclaimer = m_disclaimer.getToggleState();
-#if defined(_WIN32) && defined(G1_BACKEND_JUCE) && !defined(G1_WINDOWS_MIDI)
+#if defined(_WIN32) && defined(G1_BACKEND_JUCE)
 		// Item 1 is "Automatic"; anything else is a device name, minus the "(not found)" marker
 		// populate() appends when a remembered name is not among the system's devices right now.
 		auto deviceName = [](const juce::ComboBox& _box) -> std::string
@@ -679,7 +678,7 @@ namespace g1gui
 		y += g_rowH + g_gap;
 		row(m_rawLabel, m_rawCard, g_rightX, y);
 		m_midiInfo.setBounds(g_rightX, g_headingH, g_colW, g_midiInfoH);
-#if defined(_WIN32) && defined(G1_BACKEND_JUCE) && !defined(G1_WINDOWS_MIDI)
+#if defined(_WIN32) && defined(G1_BACKEND_JUCE)
 		y = g_headingH + g_midiInfoH + 6;
 		row(m_pcOutLabel, m_pcOutDevice, g_rightX, y);
 		row(m_pcInLabel, m_pcInDevice, g_rightX, y);

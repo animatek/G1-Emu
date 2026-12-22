@@ -379,28 +379,23 @@ namespace g1
 		}
 		const uint64_t ins = m_dsp.getInstructionCounter();
 		const uint64_t cyc = m_dsp.getCycles();
+		// Immediately after fastForward only the two counters have advanced. Once the
+		// checks above rule out an interrupt, run the next iteration without comparing
+		// the entire register file with the same snapshot a second time.
+		if(m_idle.valid && m_idle.stable && ins == m_idle.instructions && cyc == m_idle.cycles)
+			return false;
+
 		const auto& regs = m_dsp.regs();
-		const bool same = m_idle.valid && std::memcmp(&m_idle.regs, &regs, sizeof(regs)) == 0;
-		if(!same)
-			m_idle.stable = false;
-		else
+		if(m_idle.valid && std::memcmp(&m_idle.regs, &regs, sizeof(regs)) == 0)
 		{
 			const uint64_t dIns = ins - m_idle.instructions, dCyc = cyc - m_idle.cycles;
-			// Called again where the last skip landed, nothing run since (runUntil's checks come round
-			// first): the iteration learned still holds. Run one so the peripheral that stopped the skip
-			// gets its turn, and the next call can skip again at once instead of learning it over two
-			// more iterations (a skip stops at every ESSI tick, 96 cycles, eight iterations at most).
-			if(!dIns && !dCyc && m_idle.stable)
-				return false;
 			if(m_idle.stable && dIns == m_idle.dInstructions && dCyc == m_idle.dCycles && dIns && dCyc && idleLoopInPlace())
 			{
-				uint64_t k = (_target - cyc) / dCyc;
-				k = std::min(k, m_nextIrqd > cyc ? (m_nextIrqd - cyc) / dCyc : 0);
+				// Combine the cycle limits before dividing. The block crossing the
+				// next 1024-cycle boundary must still run so drainAudio sees it.
+				const uint64_t stop = std::min({_target, m_nextIrqd, cyc | 0x3ff});
 				const uint64_t due = m_periph.getTargetClock();
-				k = std::min(k, due > ins ? (due - ins) / dIns : 0);
-				// runUntil calls drainAudio after the block that crosses a multiple of 1024 cycles, and
-				// drainAudio is where a new CRA anchors an ESSI's fine clock: a skip must not cross one.
-				k = std::min(k, ((cyc | 0x3ff) - cyc) / dCyc);
+				const auto k = stop > cyc && due > ins ? std::min((stop - cyc) / dCyc, (due - ins) / dIns) : 0;
 				if(k)
 				{
 					m_dsp.fastForward(static_cast<dsp56k::TWord>(k * dIns), static_cast<dsp56k::TWord>(k * dCyc));
@@ -414,7 +409,11 @@ namespace g1
 			m_idle.dCycles = dCyc;
 			m_idle.stable = true;
 		}
-		std::memcpy(&m_idle.regs, &regs, sizeof(regs));
+		else
+		{
+			m_idle.stable = false;
+			std::memcpy(&m_idle.regs, &regs, sizeof(regs));
+		}
 		m_idle.instructions = ins;
 		m_idle.cycles = cyc;
 		m_idle.valid = true;
@@ -422,13 +421,12 @@ namespace g1
 	}
 
 	// The loop is the OS's: the same words on the four DSPs with OS 3.03. Anything else is not skipped.
-	bool Dsp::idleLoopInPlace() const
+	bool Dsp::idleLoopInPlace()
 	{
 		static constexpr std::array<dsp56k::TWord, 7> loop = {0x0dc323, 0xffff32, 0x085332, 0x085429, 0x56811b, 0x014385, 0x05f7da};
-		for(size_t i = 0; i < loop.size(); ++i)
-			if(m_memory.get(dsp56k::MemArea_P, g_idlePc + static_cast<dsp56k::TWord>(i)) != loop[i])
-				return false;
-		return true;
+		// These words are contiguous internal P memory. Check the live code on every skip.
+		static_assert(g_idlePc + loop.size() <= g_pMemSize);
+		return std::equal(loop.begin(), loop.end(), m_memory.getMemAreaPtr(dsp56k::MemArea_P) + g_idlePc);
 	}
 
 	// G1_DSPTRACE: one entry per JIT block run by this DSP, and the whole ring printed once when the
@@ -484,11 +482,11 @@ namespace g1
 			return;
 		LinkBlock b;
 		b.index = _block - 1;
-		for(dsp56k::TWord i = 0; i < 9; ++i)
-		{
-			b.words[i] = mem.get(dsp56k::MemArea_Y, p0 + i);
-			b.words[9 + i] = mem.get(dsp56k::MemArea_Y, p1 + i);
-		}
+		// Both checked ranges are in internal Y RAM, below the external memory bridge.
+		static_assert(0x800 <= g_externalMemAddr && 0x800 <= g_xyMemSize);
+		const auto* y = mem.getMemAreaPtr(dsp56k::MemArea_Y);
+		std::copy_n(y + p0, 9, b.words.begin());
+		std::copy_n(y + p1, 9, b.words.begin() + 9);
 		for(size_t i = 0; i < b.words.size(); ++i)
 		{
 			const auto v = static_cast<int32_t>(b.words[i] << 8) >> 8;
@@ -568,8 +566,11 @@ namespace g1
 			// Late, as in readLink: the block wanted is newer than any handed on yet (issue #65).
 			if(!src && block > 0 && (m_linkIn.empty() || m_linkIn.back().index < block))
 				m_linkMisses.fetch_add(1, std::memory_order_relaxed);
-			for(dsp56k::TWord i = 0; i < 9; ++i)
-				mem.set(dsp56k::MemArea_X, g_linkBase[e] + i, src ? src->words[e * 9 + i] : 0);
+			// Fixed internal X RAM, with the same 24-bit mask as Memory::set.
+			static_assert(g_linkBase[1] + 9 <= 0x800);
+			auto* ring = mem.getMemAreaPtr(dsp56k::MemArea_X) + g_linkBase[e];
+			for(size_t i = 0; i < 9; ++i)
+				ring[i] = src ? src->words[e * 9 + i] & 0x00ffffff : 0;
 		}
 	}
 
@@ -710,10 +711,14 @@ namespace g1
 				out.pop_front([&](const auto& _frame)
 				{
 					slotCount = _frame.size();
-					StagedFrame f{static_cast<uint32_t>(std::min<size_t>(_frame.size(), 4)), {}};
-					for(uint32_t s = 0; s < f.slots; ++s)
-						f.v[s] = _frame[s][0];
-					m_staged[e].push_back(f);
+					// Only the diagnostic ESSI tap needs a copy. The synth uses tapBlock.
+					if(m_audioCallback)
+					{
+						StagedFrame f{static_cast<uint32_t>(std::min<size_t>(_frame.size(), 4)), {}};
+						for(uint32_t s = 0; s < f.slots; ++s)
+							f.v[s] = _frame[s][0];
+						m_staged[e].push_back(f);
+					}
 					for(uint32_t s = 0; s < std::min<uint32_t>(_frame.size(), MeterSlots); ++s)
 						for(uint32_t l = 0; l < MeterLines; ++l)
 						{

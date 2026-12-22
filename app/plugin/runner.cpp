@@ -30,7 +30,12 @@ namespace g1app
 		{
 			double marginMs = 5.0;
 			if(const char* v = std::getenv("G1_PLUGIN_MARGIN_MS"))
-				marginMs = std::max(0.0, std::atof(v));
+			{
+				char* end = nullptr;
+				const double value = std::strtod(v, &end);
+				if(end != v && !*end && value >= 0.0 && value <= 1000.0)
+					marginMs = value;
+			}
 			return std::max<size_t>(_maxBlock, 32) + static_cast<size_t>(std::lround(_rate * marginMs / 1000.0));
 		}
 
@@ -43,7 +48,9 @@ namespace g1app
 		: m_engine(_engine), m_pcPort(_pcPort), m_link(_link), m_pcIndex(_pcIndex), m_keeper(_keeper), m_settings(_settings), m_presets(_presets), m_rate(_rate > 0 ? _rate : 48000.0),
 		  m_maxBlock(std::max<size_t>(_maxBlock, 1)), m_ahead(aheadFor(m_rate, m_maxBlock)),
 		  m_latency(m_ahead + guardFor(m_rate)),
-		  m_bridge(std::pow(10.0f, _gainDb / 20.0f), std::max<size_t>(1 << 15, m_latency))
+		  // A switch to offline may need both a full block of late frames to skip
+		  // and the next block to render. Those must fit at the same time.
+		  m_bridge(std::pow(10.0f, _gainDb / 20.0f), std::max<size_t>(1 << 15, m_latency + m_ahead))
 	{
 		m_bridge.setRate(static_cast<uint32_t>(std::lround(m_rate)));
 
@@ -106,7 +113,39 @@ namespace g1app
 			++m_dropped;
 	}
 
-	void Runner::process(float* const* _outs, const size_t _numOuts, const float* const* _ins, const size_t _numIns, const size_t _frames, const bool _offline)
+	Runner::Block Runner::beginBlock(const size_t _frames, const bool _offline)
+	{
+		Block block;
+		block.offline = _offline;
+		if(_offline || !g_waitWhenEarly)
+		{
+			// A bounce can run much faster than the device. It buys no time when
+			// switching back to real time.
+			m_lastCall = {};
+			m_early = 0.0;
+			return block;
+		}
+
+		// ASIO-Guard / anticipative FX (#86) call several blocks back to back, then
+		// rest. Charge late calls and clock drift against the lead. A buggy host
+		// running continuously flat out must not build up an unlimited spin budget.
+		const auto start = std::chrono::steady_clock::now();
+		if(m_lastCall != std::chrono::steady_clock::time_point{})
+		{
+			const double interval = std::chrono::duration<double>(start - m_lastCall).count();
+			m_early = std::clamp(m_early + m_lastBlockSeconds - interval * 1.001, 0.0, 0.5);
+		}
+		m_lastCall = start;
+		m_lastBlockSeconds = static_cast<double>(_frames) / m_rate;
+		// Leave time for the rest of the host. Even if it gets far ahead, wait
+		// at most one block (and never over 50 ms) for a stalled worker.
+		const double budget = std::min({m_early - 0.25 * m_lastBlockSeconds - 0.001, m_lastBlockSeconds, 0.05});
+		if(budget > 0.0 && m_primed)
+			block.deadline = start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(budget));
+		return block;
+	}
+
+	void Runner::processSlice(float* const* _outs, const size_t _numOuts, const float* const* _ins, const size_t _numIns, const size_t _frames, Block& _block)
 	{
 		if(m_raceEnded.exchange(false))
 		{
@@ -117,29 +156,6 @@ namespace g1app
 			m_debt = 0;
 		}
 
-		// How far ahead of its own pace the host is calling (#86). A sound card's callback comes one
-		// block after the last, give or take its jitter; a prefetch thread (ASIO-Guard in Cubase and
-		// Nuendo, REAPER's anticipative FX) calls several back to back and then rests. Each call that
-		// comes before the last block's length has passed adds the difference; each late one takes it
-		// back. Then a block called early has that long before it plays, and when the worker is short
-		// (it is only allowed `ahead` past what was taken, and a burst takes several blocks at once)
-		// the block can wait for it instead of going out as silence. A sound card's callback never
-		// builds this up (one late call, then one on time, gives back what it took), and 1 ms per
-		// second is given up so a drift between the clocks cannot build it up either.
-		const auto callStart = std::chrono::steady_clock::now();
-		if(!_offline && m_lastCall != std::chrono::steady_clock::time_point{})
-		{
-			const double interval = std::chrono::duration<double>(callStart - m_lastCall).count();
-			m_early = std::max(0.0, m_early + m_lastBlockSeconds - interval * 1.001);
-		}
-		m_lastCall = callStart;
-		m_lastBlockSeconds = static_cast<double>(_frames) / m_rate;
-		// What the block may spend waiting: what the host is early by, less a quarter of the block and
-		// 1 ms for the rest of the host's work on it. Nothing at a sound card's pace.
-		const double waitBudget = m_early - 0.25 * m_lastBlockSeconds - 0.001;
-		const auto waitUntil = callStart + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(std::max(0.0, waitBudget)));
-		bool waited = false;
-
 		size_t done = 0;
 		while(done < _frames)
 		{
@@ -149,31 +165,36 @@ namespace g1app
 			if(_ins && _numIns)
 				m_bridge.pushInputs(_ins, _numIns, done, n);
 
-			// Offline there is no deadline: wait for the worker, which is already allowed to be
-			// at least this far. Bounded all the same, in case it has died.
-			if(_offline)
-			{
-				const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-				while(m_bridge.queued() < m_debt + n && std::chrono::steady_clock::now() < giveUp)
-					g1::preciseSleep(std::chrono::microseconds(50));
-			}
-			else if(waitBudget > 0 && g_waitWhenEarly && m_primed && m_bridge.queued() < m_debt + n)
-			{
-				// Early: the time is there, the frames will be (the worker runs as soon as consumed moves).
-				while(m_bridge.queued() < m_debt + n && std::chrono::steady_clock::now() < waitUntil)
-					std::this_thread::yield();
-				waited = true;
-			}
-
-			// A debt the worker cannot pay is given up: the G1 slower than real time (an Expanded on a
-			// machine that cannot keep up) would otherwise owe more with every block, every frame it
-			// made would be dropped as late, and it went silent for good instead of breaking up. Beyond
-			// what it may be ahead by, the worker's timeline moves back by the debt instead (skew).
+			// Give up unpayable debt before deciding what to wait for. After a stall
+			// it can be larger than the ring, even on the first offline callback.
 			if(m_debt > m_ahead)
 			{
 				m_forgiven.fetch_add(m_debt, std::memory_order_relaxed);
 				m_debt = 0;
 			}
+
+			// Offline there is no deadline: wait for the worker, which is already allowed to be
+			// at least this far. Bounded all the same, in case it has died.
+			if(_block.offline)
+			{
+				const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+				while(m_bridge.queued() < m_debt + n && std::chrono::steady_clock::now() < giveUp)
+					g1::preciseSleep(std::chrono::microseconds(50));
+			}
+			else if(_block.deadline != std::chrono::steady_clock::time_point{} && m_bridge.queued() < m_debt + n
+				&& std::chrono::steady_clock::now() < _block.deadline)
+			{
+				// Early: the time is there, the frames will be (the worker runs as soon as consumed moves).
+				while(m_bridge.queued() < m_debt + n && std::chrono::steady_clock::now() < _block.deadline)
+					std::this_thread::yield();
+				if(!_block.waited)
+				{
+					m_waits.fetch_add(1, std::memory_order_relaxed);
+					_block.waited = true;
+				}
+			}
+
+			// Discard the late frames already replaced with silence, keeping the host's timing.
 			if(m_debt)
 				m_debt -= m_bridge.skip(m_debt);
 			const size_t got = m_debt ? 0 : m_bridge.pull(_outs, _numOuts, done, n);
@@ -196,8 +217,6 @@ namespace g1app
 		for(size_t c = AudioBridge::Outs; c < _numOuts; ++c)
 			if(_outs[c])
 				std::fill(_outs[c], _outs[c] + _frames, 0.0f);
-		if(waited)
-			m_waits.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	void Runner::run()
@@ -333,7 +352,9 @@ namespace g1app
 			bool midiIn = false;
 			while(const auto* e = m_events.front())
 			{
-				if(e->frame + skew > produced)
+				// In the host's frames, where produced - skew is never negative. An event queued before a
+				// late start's debt was forgiven has a frame + skew below zero, which wraps.
+				if(e->frame > produced - skew)
 					break;
 				// Each note moved by its slot's octave shift, which the OS keeps but does not apply
 				// (with Octave Shift On).

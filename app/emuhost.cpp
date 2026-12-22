@@ -110,7 +110,9 @@ namespace g1app
 		const char* up = std::getenv("G1_UPDATE");
 		boot(up && std::string(up) == "1", _log);
 
-		m_midi = makeMidiTransport("G1-Emu", _log);
+		const bool manual = !m_options.pcPortOutDevice.empty() || !m_options.pcPortInDevice.empty()
+			|| !m_options.midiOutDevice.empty() || !m_options.midiInDevice.empty();
+		m_midi = makeMidiTransport("G1-Emu", _log, manual);
 		if(!m_midi)
 			return false;
 		m_pcPort = m_midi->addPort("PC Port", {m_options.pcPortOutDevice, m_options.pcPortInDevice});
@@ -129,6 +131,7 @@ namespace g1app
 				if(n > 0)
 					m_link.setName("G1-Emu " + std::to_string(n + 1));
 				m_link.setPcPortIds(m_midi->portIds(m_pcPort));
+				m_link.setPcPortName(m_midi->portListName(m_pcPort));
 				_log += m_link.describe() + "\n";
 			}
 			else
@@ -544,13 +547,15 @@ namespace g1app
 
 	// Into the shared memory (sharedbanks.h). Behind (a plugin stored into it since this G1 read it):
 	// this G1's banks are not written over it, they are set aside beside it, and the log says so.
-	void EmuHost::saveFlash()
+	bool EmuHost::saveFlash(const bool _wait)
 	{
 		if(!m_engine)
-			return;
+			return true;
 		const auto& d = m_engine->mc().getFlash().data();
 		std::string note;
-		const auto result = m_shared.sync(d, true, note);
+		const auto result = m_shared.sync(d, true, note, _wait);
+		if(result == SharedBanks::Sync::Busy)
+			return false;
 		if(result == SharedBanks::Sync::Behind)
 		{
 			const auto stamp = std::to_string(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
@@ -560,7 +565,14 @@ namespace g1app
 			logEvent("shared memory: changed by a plugin since this G1 started; its own banks were not written over it, kept as " + aside);
 		}
 		else if(result == SharedBanks::Sync::Failed)
-			logEvent("shared memory: " + note);
+		{
+			if(note != m_saveProblem)
+				logEvent("shared memory: " + note);
+			m_saveProblem = note;
+			return false;
+		}
+		m_saveProblem.clear();
+		return true;
 	}
 
 	void EmuHost::finishWav()
@@ -778,7 +790,9 @@ namespace g1app
 					std::printf("%s", log.c_str());
 			}
 
-			// Save the flash if the G1 wrote to it (patches, settings), at most every 5 s
+			// Save the flash if the G1 wrote to it (patches, settings), at most every 5 s. This loop keeps
+			// the audio going: it never waits for a plugin that has the file, and tries again in 5 s, as
+			// it does when the write fails.
 			if(t1 - lastSave >= std::chrono::seconds(5))
 			{
 				lastSave = t1;
@@ -786,9 +800,11 @@ namespace g1app
 				const auto erased = mc.getFlash().erasedSectors();
 				if(prog != savedProgrammed || erased != savedErased)
 				{
-					saveFlash();
-					savedProgrammed = prog;
-					savedErased = erased;
+					if(saveFlash(false))
+					{
+						savedProgrammed = prog;
+						savedErased = erased;
+					}
 				}
 			}
 
@@ -800,6 +816,9 @@ namespace g1app
 				const double cpu = g1::processCpuSeconds();
 				std::lock_guard lock(m_statsMutex);
 				m_stats.seconds = elapsed;
+#ifdef G1_WINDOWS_MIDI
+				m_stats.midi = m_midi->describe();	// includes a service failure after opening
+#endif
 				m_stats.speed = 100.0 * emu / wall;
 				m_stats.load = 100.0 * busy / wall;
 				m_stats.cpuCores = (cpu - lastCpu) / wall;

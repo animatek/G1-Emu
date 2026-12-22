@@ -54,10 +54,8 @@ namespace g1app
 
 		// Manual MIDI device pairing (JUCE backend only): the name of an existing system MIDI
 		// device to open instead of creating an owned port, one per direction. Empty means try
-		// to create an owned port as usual. This is the patch for Windows while Windows MIDI
-		// Services cannot own ports (Microsoft/MIDI issue #1047, docs/windows-build.md): point
-		// these at a loopback driver's ports (e.g. loopMIDI) and point the editor at the same
-		// names. Ignored on the native (ALSA) backend, which always owns real sequencer ports.
+		// to create an owned port as usual. On Windows, any explicit choice selects
+		// manual routing for both ports. Ignored by the native ALSA backend.
 		std::string pcPortOutDevice, pcPortInDevice;	// PC Port: the editor's side
 		std::string midiOutDevice, midiInDevice;		// MIDI: the DAW/keyboard's side
 		// The window's MIDI keyboard (#84): a system MIDI input, by name, played into the MIDI IN

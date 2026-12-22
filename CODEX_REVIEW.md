@@ -1,55 +1,148 @@
 # Codex review — G1-Emu
 
-**2026-12-07 · Baseline: `b80d660` and the local working changes.** Broad review of the owned C++ code, the standalone and plug-in paths, emulation and build overlays, persistence, the panel, and test/benchmark tooling. Third-party cores were checked at the integration points, not audited in full.
+**2026-12-13 · Reviewed `45edb23` (`main`), against the previous review at `5bc2afa`.** This
+replaces the December 7 report, not the release notes. I reviewed the new knob type-table lookup,
+CI and release changes, the Windows first-run guide and host test plan, and revisited the current
+DSP scheduler, plug-in runner, PC Port and persistence paths for performance and release risks.
+Third-party code was checked at integration points; this is not a full core audit.
 
-**Follow-up.** The six findings below were fixed. On Linux, all 22 G1 tests passed and the 20 Regular and Expanded reference WAVs matched byte for byte. A VST3 host test covered immediate Store persistence. A direct FX processor test covered a block larger than the announced size. The performance experiments and other improvements remain open. See [the changelog](CHANGELOG.md).
+**Follow-up, 2026-12-22 (Claude).**
 
-## Findings at the audited baseline
+- *Done:* the three findings on the Windows test plan; the plug-in's failed saves, which now keep the
+  Stores and retry ("Expose actual durability", its data-loss part); the standalone waiting in its
+  audio loop for a bank file another G1 holds (the worst of performance item 2; the write itself is
+  still made from that loop). The slice/early-call estimator had already been fixed in the working
+  tree (`Runner::beginBlock`), as was the queue batching of item 3.
+- *Open, none a known failure:* a single owner for PC Port uploads with tests for overlaps and
+  disconnects; showing in the window whether a Store is on disk; `bench.sh` attributing an
+  Expanded's time per worker; panel snapshots instead of reading the live RAM; the first-run guide's
+  opening; and `g1vst3check` on the direct link instead of the virtual port.
 
-### P2 · Knob Follows Patch Off still follows some patch loads — new regression
+## Release assessment
 
-[`Panel::retargetKnob`, `app/gui/Panel.cpp:2704–2713`](app/gui/Panel.cpp#L2704-L2713) treats a value change as a MIDI CC or editor tweak whenever the ADC and assignment tuple are unchanged. Loading a variant of the same patch into the same slot can preserve the module index, type and parameter while changing its saved value. If the panel sees no intermediate assignment change, the new patch moves the knob even with Follow off. A headless test of the actual old and new `retargetKnob` bodies fed two such snapshots: the knob stayed at ADC position **64** on `HEAD` and moved to **201** in the local change. Track patch replacement separately from assignment identity, and test both patch replacement (stay at ADC) and a CC update (follow the value). This was a logic test, not a manual GUI test.
+**Correct the Windows test plan before using it as a release gate.** It currently asks testers to
+use a MIDI route the shipped plug-ins do not open, leaves the Micro's shared bank file exposed,
+and does not exercise the loader it names for #95. None of those findings says that alpha.32
+fails to run on Windows. The installer, real drivers and DAW behavior were not tested in this review.
 
-### P1 · Tag DSP job claims and completion with their generation — existing concurrency bug
+The six issues from the first report are not refiled: generation-tagged DSP job handoff, Knob
+Follows Patch, Store on close and swap, replay from stored bank positions, oversized FX input,
+and large-block clock output were addressed in `7feb68f`. The Dec. 11 change in
+[`KnobMap::typeTable`](g1Lib/g1knobs.h#L145-L157) resolves the type table from the running ROM/OS
+instruction and falls back to the original address; it does not make the other OS RAM offsets
+portable. The `macos-15` pin changes the runner selection, not the supported OS floor or the
+universal build. It is not evidence that the plug-in has been exercised in a DAW.
 
-[`workerLoop` and `launchDsp`, `g1Lib/g1mc.cpp:164–173`](g1Lib/g1mc.cpp#L164-L173), [`346–375`](g1Lib/g1mc.cpp#L346-L375): a worker can observe generation N and be descheduled before exchanging `claimed`. The CPU can then run N itself and reset `claimed` for N+1. If the worker resumes between that reset and the new `busy = true`, it may take the next job before publication and clear `busy` before the CPU sets it. The CPU can then wait for a completion that already happened. This is a static interleaving, not a reproduced diagnosis of a particular stall. Use a generation-tagged claim and completion protocol; test the interleaving by pausing the worker between observing and claiming, then exercising CPU fallback and relaunch.
+## Findings in the new changes
 
-### P2 · Flush completed Stores when the plug-in closes or swaps engines — existing data-loss window
-
-[`Processor::~Processor`, `app/plugin/Processor.cpp:368–389`](app/plugin/Processor.cpp#L368-L389) and [`createEngine`, `app/plugin/Processor.cpp:509–519`](app/plugin/Processor.cpp#L509-L519) flush only if `m_flashPending` is already set. Normal flash writes set that flag when the timer next checks the counters, not when the OS finishes the Store ([`1306–1316`](app/plugin/Processor.cpp#L1306-L1316)). Closing or restarting before that tick can discard an already-acknowledged write. Stop the runner, compare the actual flash revision with the last persisted one, and flush before replacing the engine. A host test should Store and immediately destroy the instance without pumping the timer, then check the bank from a new instance. This preserves the shared-memory behavior in [`CLAUDE.md:125–131`](CLAUDE.md#L125-L131).
-
-### P2 · Replay the bank contents that were actually stored — existing data-integrity issue
-
-[`SlotKeeper::editorSent`, `app/slotkeeper.cpp:370–373`](app/slotkeeper.cpp#L370-L373) records only a slot and destination; [`takeStores`, `323–336`](app/slotkeeper.cpp#L323-L336) attaches whatever patch was last read from that slot at sync time. If an instance is behind the shared file and the user stores patch A, then loads or edits patch B in the same slot before sync, replay can put B (or an older cached patch) in A's destination. It can also record a request the OS refused. Read immutable payloads from the successfully written bank positions, not the live slots. Test with two instances: advance the shared flash from A, then have B store a patch, replace its slot before sync, and reopen the stored position from a third instance. See the replay invariant in [`CLAUDE.md:125–131`](CLAUDE.md#L125-L131).
-
-### P2 · Preserve FX input if the host exceeds the announced block size — existing audio bug
-
-[`Processor::processBlock`, `app/plugin/Processor.cpp:766–778`](app/plugin/Processor.cpp#L766-L778) passes no input if a callback exceeds the preallocated scratch buffer, although [`Runner::process`, `app/plugin/runner.cpp:142–148`](app/plugin/runner.cpp#L142-L148) can process output in chunks. JUCE documents the announced size as a hint. Such a block drops the entire FX input and the input bridge can hold the preceding sample. Process in preallocated chunks, copying each input slice before writing any aliased output. Test with an AudioIn patch and an impulse past the announced maximum; compare against the same input split into legal blocks.
-
-### P3 · Do not truncate host MIDI clock in large blocks — existing edge case
-
-[`HostClock::process`, `app/plugin/hostclock.h:77–84`](app/plugin/hostclock.h#L77-L84) stops generating ticks when the 256-event array fills. The next block can treat the missing ticks as a transport jump. A header-only probe at 44.1 kHz and 999 BPM produced **255** clock ticks in a 32,768-frame startup block, versus **297** for the same interval split into two blocks. High-tempo offline renders or unusually large blocks can miss clock ticks even when audio capacity is sufficient. Stream clock events into the MIDI merge or generate them in bounded sub-blocks without allocating in the callback.
-
-## Performance: where to start
-
-An exploratory 10-patch run on Linux x86-64 (Ryzen 7 5700X, Release, LTO off) measured **0.60–3.56×** real-time throughput on Regular and **1.72–2.48×** on Expanded, with zero reported DSP overruns. Other tests were active during the run, so the low Regular outlier is not a standalone or DAW performance verdict. In two alternating three-patch Expanded runs, two DSP workers reached **1.07–1.45×** and four reached **1.46–2.49×**. In these runs reducing the worker count reduced headroom; keep four as the default. These are headless throughput figures, not audio callback timings.
-
-| Order | Experiment | How to decide |
+| Priority | Finding | What to change |
 | --- | --- | --- |
-| 1 | **Measure real worker cost.** `tools/bench/bench.sh` ranks individual DSPs, but Expanded runs two DSPs on each of four workers. The second job often finds its work already queued; near-zero wait is not proof that this DSP is the bottleneck. `g1Lib/g1mc.cpp:400–423` also includes CPU-borrowed DSP work in the DSP sums and in derived CPU busy time. Aggregate by OS thread, count CPU steals separately, and capture process CPU and callback p99. | Three identical runs per configuration, cold/warm JIT separated, and a 1/2/4-instance DAW run at 64/256/1024 frames. Report xruns, DSP overruns and callback deadline misses separately. |
-| 2 | **Keep persistence out of the standalone pacing loop.** `EmuHost::saveFlash` is called synchronously from that loop (`app/emuhost.cpp:781–792`). `SharedBanks::replay` holds the same bank-file lock while it boots and runs another emulator (`app/sharedbanks.cpp:173–207`); the standalone can stall waiting for the lock even if CPU headroom is ample. Copy a snapshot at a safe boundary, save on a worker, and retry or coalesce without losing later writes. | Check for zero xruns while saving from two instances. Report failed writes visibly and keep a retriable dirty generation. |
-| 3 | **Reduce handoff and ring overhead without changing emulated time.** Once job ownership is fixed, profile spin/wake costs with `G1_DSP_THREADS=1/2/4`. In `app/audiobridge.h:26–43,166–189`, batch SPSC transfers so reads/writes publish once per contiguous span instead of once per frame, and test separated cache-line placement for the two cursors. | Keep published latency, MIDI sample placement and audio identical; accept only if CPU or tail latency improves, particularly with several instances. Do not select one new worker count universally from a single patch. |
-| 4 | **Only then experiment with emulation scheduling.** Try measuring the per-instruction host-port/PIT work (`g1Lib/g1mc.cpp:210–225,269–282`) and caching the PIT configuration on register writes. The larger ESSI-tick experiment should start with DSP 0 and keep the codec word timing explicit. [`ROADMAP.md:184–192`](ROADMAP.md#L184-L192) already records a one-sample phase change from a coarser clock; do not trade timing fidelity for a better throughput number. | Use byte-identical golden WAVs wherever timing is intended to be unchanged; also compare external clock, audio inputs, all models and long polyphonic renders. Keep core changes in the build overlays ([`AGENTS.md:12–13`](AGENTS.md#L12-L13)). |
+| P2 | [Windows editor test](docs/windows-test-session.md#L49-L50): the test puts loopMIDI/Clavia in every DAW session and lets a successful developer endpoint test substitute for it. The stock plug-in's [`openPcPort`](app/plugin/Processor.cpp#L393-L412) requests only an owned JUCE port on Windows, not manual pairs; the preview backend is a separate standalone build ([`CLAUDE.md`](CLAUDE.md#L73-L78)). A Windows update cannot switch the binaries to that backend. | Test NME direct link per plug-in instance. Test Clavia via loopMIDI in the stock **standalone** and via owned endpoints only in the opt-in **standalone** build. Record the two results separately. |
+| P2 | [Windows session setup](docs/windows-test-session.md#L37-L39): the procedure later Stores patches but only backs up `flash.bin`. The Micro shares `flash-micro.bin` across front ends, so a Store in the test can overwrite a real Micro bank without a backup ([`CLAUDE.md`](CLAUDE.md#L125-L133)). | Use an isolated profile for the test host and standalone, with separate rack and Micro test flash. If using the normal profile, back up both banks and settings before starting, and use explicitly designated test positions. |
+| P2 | [Windows upload test](docs/windows-test-session.md#L51-L52): NME uploads cover the external PC Port path, not #95, where **Presets → Load .pch** blocked its own second packet in the plug-in. A green run could miss a repeat of that regression ([alpha.32 release notes](docs/release-notes.md#L14-L22)). | Test both paths independently with at least one multi-packet file. For #95, require successful completion from the Presets page, then verify the slot plays. |
 
-## Improvements worth shipping
+## Windows: recommended test order
 
-- **One PC Port scheduler for standalone and plug-in.** Give the editor, preset loader, settings and slot keeper distinct ownership. Let the active upload finish its ACK sequence or time out, then release the port. The #95 change solves a self-block in the usual plug-in path; the current tests do not cover every overlap or a disconnected editor mid-SysEx. Run the existing multi-packet runner test with a repository-owned fixture and add permutations for overlapping transfers and disconnects.
-- **Publish coherent panel snapshots.** `KnobMap` reads the live 68k RAM directly and `Lcd::displayOn()` reads a non-atomic field while the engine writes it. A brief partial update is not the only result permitted by C++ data races. Publish an LCD/knob snapshot at a safe boundary and have the panel render from that view. It can also avoid reading 18 sets of static module/parameter names every refresh. Keep the existing atomics for actual hardware inputs.
-- **Give users recovery and diagnostics they can act on.** Add a shared-bank backup/restore action, show whether a Store is pending, on disk, or refused, and include model, sample rate, actual block range, worker count, CPU headroom and underrun counts in the existing diagnostics. Keep ROM files and user patch data out of reports by default.
+[`WINDOWS.md`](WINDOWS.md) is the user setup; [`docs/windows-build.md`](docs/windows-build.md) is the
+local developer procedure; [`docs/windows-test-session.md`](docs/windows-test-session.md) is the DAW
+checklist. Update the first-run guide's opening to put the choice up front: **NME direct link**
+(standalone or plug-in, skip loopMIDI), **Clavia/legacy editor** (standalone with two loopMIDI
+directions), or **performance MIDI** (the DAW track for a plug-in; the keyboard chooser or separate
+MIDI pair for the standalone). Say what the installer supports today, rather than tying it to a
+Microsoft rollout date. Then run the developer checks separately:
 
-## Verification and limits
+1. **Start with the exact installed release**, a clean rack 3.03 ROM and a known clean Micro OS
+   for Micro (the rack ROM alone cannot run it). Record the emulator and NME versions, DAW and
+   plug-in format, ROM/OS variant, Windows build, CPU, audio driver, sample rate and buffer. The
+   alpha.32 release recommends NME 0.29+; 0.21 in `WINDOWS.md` is the minimum for direct-link
+   discovery, not the recommended version for checking upload fixes. Use the repo's
+   [`Test Audio.pch`](test-patches/Test%20Audio.pch) and [`Test MIDI.pch`](test-patches/Test%20MIDI.pch).
+   Repeat rack recall on the official 3.03b update ([stability gate S1](docs/stability.md#gate-reproduce-on-the-clean-rom));
+   keep G1-Mods as a separate compatibility run.
+2. **Native Windows:** run the REAPER VST3 smoke test via [`bench.ps1`](tools/reaper/bench.ps1) with
+   scratch data, then test Cubase's ASIO-Guard and background-driver switches independently.
+   Change the ASIO buffer while playing; check both audio and the editor after returning to
+   the DAW. Compare Live, including G1-Emu FX with a routed input. A module edit releasing a
+   held note is expected; require a fresh note to play before counting persistent silence.
+3. **Run persistence and timing checks separately.** Close immediately after an acknowledged
+   Store; reopen a clean instance and read the bank. Have two instances Store into distinct test
+   positions and re-read both. Save/reopen the project and check slots, voices, synth settings
+   and knobs separately from the banks. Soak at one, then two or more instances; record the
+   first dropout and the end-of-run counter, not just load. A VM is useful for builds or a
+   deterministic failure, not for latency and ASIO conclusions.
+4. **Gate the experimental MIDI Services test separately.** Do not infer activation from the
+   Windows update date. Use `g1midicheck` on the opt-in x64 build and require WinMM visibility,
+   independent note and SysEx routing, and clean teardown/reopen. The developer guide records a
+   stuck service on the affected component: stop and reboot if teardown fails. A pass does not
+   change the release's default; promoting the backend also needs a redistributable runtime and
+   a supported fallback policy. Keep NME's direct link and the standalone's two distinct
+   loopMIDI directions documented while that is unresolved.
 
-- Fresh out-of-tree Linux x86-64 Release build (`G1_LTO=OFF`): native `g1run`, the main VST3, project test binaries and `g1patchtest` built. `overlaycheck.py` matched all **25/25** DSP replacements; the 68k overlay also configured and compiled.
-- Of 23 G1 tests, **20 passed on the first run**, including the three models' runner tests, DSP checks, shared-bank tests and patch upload. The Regular `g1storetest` timed out once under concurrent testing and passed on both a separate threaded rerun and a serial rerun; the first timeout is unexplained. `g1presetstest` skipped the flash-backed tests because the scratch profile had no populated flash, and `g1directlinktest` was blocked by the sandbox denying loopback sockets. The unfiltered run also listed six unbuilt upstream tests; those are not G1 results.
-- The targeted `g1runnertest --presets-upload` check loaded all four packets into slot A on the Regular, with the slot keeper and settings link present. The Regular golden check matched all **10/10** reference WAVs byte-for-byte, also across threaded and serial renders. The caught knob and clock differences are described above.
-- No Windows, macOS, ARM, real DAW/audio interface or hardware-synth validation was performed. ROMs and the maintainer's writable flash were not changed.
+## Performance: measure in this order
+
+Separate **emulated DSP overruns** (missed sample clocks inside emulation), **audio underruns**
+(the host ran out of ready frames), and **callback deadline misses** (host wall time). A clean
+headless render only measures the first and the throughput of that render. A status bar load
+percentage is not any of these counters and does not measure total per-instance CPU.
+
+**Current headless baseline.** On Linux x86-64 (Ryzen 7 5700X, Release, LTO off),
+[`bench.sh`](tools/bench/bench.sh) ran the ten patches for three emulated seconds each, with the
+default four workers. Regular reached **4.19–4.92×** real-time throughput and Expanded reached
+**2.44–2.63×**, with zero DSP overruns throughout. These figures are for a single headless engine,
+not a multi-instance CPU budget or a speedup over the December 7 run.
+
+An Expanded worker sweep used WavetableSynth, SimpleOSC and 4VoiceChoir, twice per setting, in
+`1 → 2 → 4 → 4 → 2 → 1` worker order. The six-run ranges per setting were **0.88–0.99×** (one),
+**1.31–1.51×** (two) and **2.43–2.64×** (four), all without DSP overruns. One worker was slower
+than real time here; four remains the sensible default. Measure real DAW headroom and total CPU
+before drawing conclusions about multi-instance scheduling.
+
+| Order | Experiment | Acceptance test |
+| --- | --- | --- |
+| 1 | **Fix the attribution before tuning threads.** [`bench.sh`](tools/bench/bench.sh#L28-L44) ranks DSP-labelled buckets as threads. Expanded actually assigns two DSPs per worker, and CPU fallback time still goes into the DSP bucket in [`waitDsp`](g1Lib/g1mc.cpp#L364-L374). Measure per real worker and account separately for CPU emulation, stolen work and waits. Keep four DSP workers as the default until there is DAW evidence. Compare 1/2/4 workers in the same build with cold and warm runs separated; capture process CPU and callback p99 with 1/2/4 instances at 64/256/1024 frames. | Three repeats per setting, same patch and host/driver settings, rate, power plan and ASIO-Guard setting. Report xruns, missed deadlines and DSP overruns separately. Do not compare Linux with Windows to infer a code speedup. |
+| 2 | **Take standalone bank I/O out of audio pacing.** [`EmuHost::run`](app/emuhost.cpp#L781-L793) synchronously saves every five seconds when dirty. [`SharedBanks::replay`](app/sharedbanks.cpp#L237-L286) uses another emulator to read the snapshot and holds the destination file lock while booting and writing a second emulator. A Store can stall the standalone behind that lock even on a fast CPU. Snapshot at a safe boundary, save/coalesce on a worker, and retain the dirty revision on I/O failure. Preserve the final flush and confirmed-Store replay semantics in [`CLAUDE.md`](CLAUDE.md#L125-L133). | Stress simultaneous Store, hot close and project reopen; deliberately contend on the scratch-profile file lock. Check no audio underrun, no lost acknowledged Store and no write over a fresher bank. Measure replay/teardown duration separately. |
+| 3 | **Reduce host-side overhead without changing emulated time.** Profile spin/wake costs after the generation-tagged handoff. Measure batching the SPSC input/output cursors in [`AudioBridge`](app/audiobridge.h#L175-L203) and separating producer/consumer cursors by cache line. For the panel and host parameter names, publish coherent LCD/knob snapshots rather than repeatedly traversing the live 68k RAM; resolve the type table at a safe boundary after boot or OS change, not by caching a live pointer indefinitely. | Only take a change if callback or CPU cost drops. Keep audio and MIDI placement identical with changing block sizes and test in-place FX buffers, engine swaps and modified OSes. |
+| 4 | **Leave ESSI timing last.** The [roadmap](ROADMAP.md#L184-L192) already describes a one-sample phase change from coarser ESSI ticks and no system load gain from optimising only DSPs 1–3. Profile DSP 0 and host-port waits on the heavy patch first; keep codec word and inter-DSP link timing explicit. | Regular and Expanded golden WAVs, Micro smoke/soak, AudioIn, clock/control-rate and multi-packet upload checks. If timing is intended to change, explain the difference instead of re-recording the goldens. Core fixes stay in the build overlays ([`AGENTS.md`](AGENTS.md#L12-L13)). |
+
+## Remaining code and test debt (not regressions in this diff)
+
+- **Treat upload ownership as one state machine.** The runner's [external editor and internal
+  clients](app/plugin/runner.cpp#L294-L332) still coordinate using SysEx and upload flags. Add a
+  local multi-packet fixture and exercise each client attempting to start while another owns the
+  port, including fragmented SysEx and disconnect before completion. Do not infer that either #81
+  or #95 has returned from source inspection alone.
+- **Expose actual durability.** The [plug-in sync worker](app/plugin/Processor.cpp#L1100-L1127)
+  clears the pending flag and consumes recorded Store positions before attempting file I/O. If
+  that attempt fails, the error is only logged and another save is not scheduled without a new
+  write. Add a fail-then-retry test against a scratch profile; distinguish confirmed by the OS
+  from persisted and make partial replay safe to retry.
+- **Make the headless gate honest.** Replace the legacy virtual-port part of plain `g1vst3check`
+  with an explicit direct-link test and keep the virtual-port acceptance test separate. Exercise
+  the clock merge and oversized FX blocks through the processor, not only the clock generator.
+  In a large, fast real-time callback, [clock slicing](app/plugin/Processor.cpp#L837-L870) calls
+  `Runner::process` more than once. Its [early-call estimator](app/plugin/runner.cpp#L120-L140)
+  should measure actual host callbacks, not these internal slices, so an underrun on the later
+  slice cannot create its own wait budget. Add a paced, queue-starved test before changing it.
+  The ROM-free CI gate cannot certify full boots, editor connectivity or real DAW/audio behavior.
+
+## Verification
+
+- Fresh out-of-tree Linux x86-64 Release build (`G1_LTO=OFF`, native backend): built `g1run`,
+  the main VST3, `g1vst3check`, `g1patchtest` and the G1 test executables. The DSP overlay
+  matched all 25 replacements; the 68k overlay configured and compiled.
+- `ctest -L g1`: **20 passed, 1 skipped, 1 blocked**. `g1presetstest` skipped its flash-backed
+  cases because the scratch profile had no populated banks. `g1directlinktest` failed to start
+  either endpoint; an independent loopback bind returned `EPERM` in this sandbox. The runner
+  tests passed on Regular, Expanded and Micro, and both shared-bank tests passed.
+- `g1runnertest --presets-upload` loaded all four BellsMorph packets with the keeper and settings
+  link active. `g1vst3check --buffer-change` passed the reentrant activation check at 256, 1024
+  and 128 frames; this is not a real ASIO audio test. The loopback was unavailable to `--slots`
+  and `--store-close`, so neither counts as a plug-in persistence pass in this review.
+- The knob bench reported `OscA / Freq coars`, 64 of 127, on factory 3.03 and official 3.03b.
+  A separate probe of `KnobMap::read` with synthetic RAM selected a relocated table at either
+  instruction site and fell back for an unrecognised opcode and an out-of-RAM immediate. This
+  did not test a G1-Mods image or GUI in this session.
+- All **20 golden WAVs** (10 Regular, 10 Expanded) matched the existing references byte for
+  byte in both threaded and serial mode. Reference files, ROMs and the maintainer's writable
+  flash were not changed.
+- No Windows, macOS, ARM, installed DAW, physical audio interface or external synth was tested.

@@ -1,5 +1,6 @@
 #include "directlink.h"
 
+#include <algorithm>
 #include <cstring>
 
 #ifdef _WIN32
@@ -54,6 +55,10 @@
 
 namespace g1app
 {
+	// Even a full patch dump is much smaller. Neither a disconnected editor
+	// nor one that stops reading should be able to stall the emulation loop.
+	static constexpr size_t kMaxPending = 1024 * 1024;
+
 	DirectLink::~DirectLink()
 	{
 		stop();
@@ -121,6 +126,35 @@ namespace g1app
 		if(!invalid(m_client))
 			closeSocket(m_client);
 		m_client = -1;
+		m_partial.clear();
+		m_pending.clear();
+		m_sent = 0;
+	}
+
+	void DirectLink::receive(const uint8_t* _data, size_t _size, std::vector<uint8_t>& _in)
+	{
+		for(size_t i = 0; i < _size; ++i)
+		{
+			const auto b = _data[i];
+			if(b >= 0x80 && b < 0xf7)
+				m_partial.clear();	// a fresh status abandons an unfinished message
+			if(b == 0xf0 || (!m_partial.empty() && b < 0xf8))
+			{
+				if(m_partial.size() >= kMaxPending)
+				{
+					closeClient();
+					return;
+				}
+				m_partial.push_back(b);
+				if(b == 0xf7)
+				{
+					_in.insert(_in.end(), m_partial.begin(), m_partial.end());
+					m_partial.clear();
+				}
+			}
+			else
+				_in.push_back(b);	// real-time statuses may interrupt SysEx
+		}
 	}
 
 	void DirectLink::poll(std::vector<uint8_t>& _in)
@@ -131,15 +165,19 @@ namespace g1app
 		// The current editor first: if it has gone (an editor that only knocked to see who is
 		// there closes at once), that has to be known before deciding about anyone waiting, or the
 		// editor that comes right after it is turned away as a second one.
+		if(!m_pending.empty())
+			flush();
 		if(!invalid(m_client))
 		{
 			uint8_t buf[4096];
-			for(;;)
+			for(int batch = 0; batch < 16; ++batch)
 			{
 				const auto n = ::recv(static_cast<Socket>(m_client), reinterpret_cast<char*>(buf), sizeof(buf), 0);
 				if(n > 0)
 				{
-					_in.insert(_in.end(), buf, buf + n);
+					receive(buf, static_cast<size_t>(n), _in);
+					if(invalid(m_client))
+						break;
 					continue;
 				}
 				if(n < 0 && wouldBlock())
@@ -150,18 +188,24 @@ namespace g1app
 		}
 
 		// Someone knocking: the first editor stays, anyone after it is turned away.
-		for(;;)
+		for(int attempt = 0; attempt < 4; ++attempt)
 		{
 			const auto c = ::accept(static_cast<Socket>(m_listen), nullptr, nullptr);
 			if(invalid(static_cast<long long>(c)))
 				break;
-			if(!invalid(m_client))
+			if(!invalid(m_client) || !setNonBlocking(c))
 			{
 				closeSocket(static_cast<long long>(c));
 				continue;
 			}
-			setNonBlocking(c);
 			const int one = 1;
+#if defined(SO_NOSIGPIPE) && !defined(MSG_NOSIGNAL)
+			if(::setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)) != 0)
+			{
+				closeSocket(static_cast<long long>(c));
+				continue;
+			}
+#endif
 			::setsockopt(c, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof(one));
 			m_client = static_cast<long long>(c);
 			auto hello = "G1-Emu " + std::to_string(kProtocolVersion) + " " + m_name;
@@ -183,23 +227,36 @@ namespace g1app
 		if(invalid(m_client) || _bytes.empty())
 			return;
 
-		size_t done = 0;
-		int spins = 0;
-		while(done < _bytes.size())
+		if(_bytes.size() > kMaxPending - (m_pending.size() - m_sent))
 		{
-			const auto n = ::send(static_cast<Socket>(m_client), reinterpret_cast<const char*>(_bytes.data() + done),
-				static_cast<int>(_bytes.size() - done), kSendFlags);
-			if(n > 0)
-			{
-				done += static_cast<size_t>(n);
-				continue;
-			}
-			// A full socket buffer means an editor that has stopped reading. The G1's replies are
-			// small and the buffer is large, so a short wait is enough; past that, let it go.
-			if(n < 0 && wouldBlock() && ++spins < 1000)
-				continue;
 			closeClient();
 			return;
+		}
+		if(m_sent && m_pending.size() + _bytes.size() > kMaxPending)
+		{
+			m_pending.erase(m_pending.begin(), m_pending.begin() + static_cast<std::ptrdiff_t>(m_sent));
+			m_sent = 0;
+		}
+		m_pending.insert(m_pending.end(), _bytes.begin(), _bytes.end());
+		flush();
+	}
+
+	void DirectLink::flush()
+	{
+		// One non-blocking send. Retry the unsent tail on the next poll.
+		const auto n = ::send(static_cast<Socket>(m_client), reinterpret_cast<const char*>(m_pending.data() + m_sent),
+			static_cast<int>(m_pending.size() - m_sent), kSendFlags);
+		if(n <= 0)
+		{
+			if(n == 0 || !wouldBlock())
+				closeClient();
+			return;
+		}
+		m_sent += static_cast<size_t>(n);
+		if(m_sent == m_pending.size())
+		{
+			m_pending.clear();
+			m_sent = 0;
 		}
 	}
 

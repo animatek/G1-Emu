@@ -3,8 +3,8 @@
 // The settings, on a card over the panel (CardView): which ROM the G1 runs, which audio driver and
 // device it uses, its output level, whether its outputs 1/2 connect themselves to the sound card,
 // which snd-virmidi card it takes over for programs that read raw MIDI devices
-// (docs/bitwig-midi.md), the manual MIDI device pairing used as a patch on Windows while it cannot
-// own ports (docs/windows-build.md), the MIDI keyboard (#84, KeyboardInput.h), and the notice about
+// (docs/bitwig-midi.md), Windows MIDI device selection (docs/windows-build.md),
+// the MIDI keyboard (#84, KeyboardInput.h), and the notice about
 // Clavia, ROMs and support, which lives here instead of stopping every startup.
 //
 // It writes EmuHost::Options to the settings file next to the flash, which the console front end
@@ -79,7 +79,7 @@ namespace g1gui
 		juce::ComboBox m_device;
 		juce::StringArray m_audioDevices;
 		juce::Label m_midiInfo;
-		// The manual MIDI pairing patch (Windows, until Windows MIDI Services can own ports):
+		// Manual MIDI pairing on Windows:
 		// pick an existing system device per direction instead of creating an owned port.
 		juce::Label m_pcOutLabel, m_pcInLabel, m_midiOutLabel, m_midiInLabel;
 		juce::ComboBox m_pcOutDevice, m_pcInDevice, m_midiOutDeviceBox, m_midiInDeviceBox;

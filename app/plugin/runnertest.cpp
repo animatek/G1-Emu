@@ -11,6 +11,7 @@
 //   2. offline, blocks of random sizes from 1 to 512, same announced maximum and so same latency.
 //      The note must land on the same G1 frame whatever the blocks: the two renders must be
 //      identical, bit for bit.
+//      Before them, a worker that starts late: the MIDI queued meanwhile must still arrive.
 //   3. with --realtime: blocks of 256 frames paced by the wall clock, as an audio callback would
 //      be called, counting dropouts.
 //   4. with --burst K: blocks of 512 called as a prefetch thread calls them (ASIO-Guard in Cubase
@@ -97,6 +98,7 @@ namespace
 		std::vector<double> xrunAt;	// when the dropouts were, in seconds
 		uint64_t waits = 0;			// blocks that waited for the worker (--burst)
 		uint64_t late = 0;			// blocks not ready when due to play (--burst)
+		bool pacingOk = true;
 	};
 
 	// _blockSize 0: random sizes. _realtime: paced by the wall clock; with _burst, by a prefetch
@@ -193,7 +195,44 @@ namespace
 		r.xruns = s.xruns;
 		r.load = s.load;
 		r.waits = runner.waits();
+		if(!_realtime && _blockSize)
+		{
+			// A bounce followed by one large real-time host call. Hold the engine so that
+			// the second clock slice must find an empty ring. It must not infer that the
+			// host called early or spend the first slice's duration waiting for us.
+			auto lock = runner.lockEngine();
+			auto block = runner.beginBlock(40000, false);
+			runner.processSlice(nullptr, 0, nullptr, 0, 28828, block);
+			runner.processSlice(nullptr, 0, nullptr, 0, 11172, block);
+			r.pacingOk = runner.waits() == r.waits && !block.waited;
+		}
 		return r;
+	}
+
+	// A worker that starts late: the host takes blocks that are not there, more than the worker may
+	// be ahead by, so the debt is given up and the worker's timeline moves back (skew). A note queued
+	// before that then mapped to before frame zero, wrapped, and stayed at the head of the queue
+	// for good: no MIDI reached the G1 again, and nothing said so.
+	bool stalledStart(const Setup& _s)
+	{
+		auto engine = makeEngine(_s);
+		g1app::Runner runner(*engine, g_rate, 256, 36.0f);
+		const uint8_t on[3] = {0x90, 60, 100}, off[3] = {0x80, 60, 0};
+		{
+			auto lock = runner.lockEngine();
+			runner.queueMidi(0, on, 3);
+			for(int i = 0; i < 6; ++i)
+				runner.process(nullptr, 0, nullptr, 0, 256, false);
+		}
+		for(int i = 0; i < 400; ++i)
+		{
+			if(i == 300)
+				runner.queueMidi(0, off, 3);
+			runner.process(nullptr, 0, nullptr, 0, 256, true);
+		}
+		const auto bytes = runner.stats().midiIn;
+		std::printf("late start:                %llu of 6 MIDI bytes reached the G1\n", static_cast<unsigned long long>(bytes));
+		return bytes == 6;
 	}
 
 	double dbfs(const std::vector<float>& _x, const size_t _from, const size_t _to)
@@ -329,7 +368,18 @@ int main(int _argc, char** _argv)
 	const auto noteOn = static_cast<size_t>((seconds - 3.0) * g_rate);
 	int failed = 0;
 
+	if(!stalledStart(setup))
+	{
+		std::puts("FAIL: MIDI queued before the worker caught up never arrived");
+		failed = 1;
+	}
+
 	const auto a = render(setup, seconds, 256, false);
+	if(!a.pacingOk)
+	{
+		std::puts("FAIL: an internal slice of one host callback waited for the worker");
+		failed = 1;
+	}
 	std::printf("offline, blocks of 256:    %.1f s of audio in %.1f s, latency %zu frames, before the note %.1f dBFS, after %.1f dBFS, onset at frame %zu (note sent at %zu)\n",
 		seconds, a.wallSeconds, a.latency, dbfs(a.out[0], 0, noteOn), dbfs(a.out[0], noteOn, a.out[0].size()), onset(a.out[0], noteOn), noteOn);
 

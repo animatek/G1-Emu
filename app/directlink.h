@@ -17,7 +17,9 @@
 // One editor at a time: a second connection is accepted and closed at once. No threads: poll() and
 // send() are called from the loop that already moves the PC Port's bytes, and never block.
 
+#include <atomic>
 #include <cstdint>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -52,7 +54,8 @@ namespace g1app
 		// Its name in the MIDI lists, for editors to go by when there are no ids.
 		void setPcPortName(std::string _name) { m_pcPortName = std::move(_name); }
 
-		// Accepts a waiting editor and appends whatever it sent to _in.
+		// Accept a waiting editor and append its MIDI to _in. The PC Port
+		// must never see a SysEx that its sender disconnected halfway through.
 		void poll(std::vector<uint8_t>& _in);
 
 		// Sends to the connected editor, if there is one.
@@ -63,9 +66,13 @@ namespace g1app
 
 	private:
 		void closeClient();
+		void flush();
+		void receive(const uint8_t* _data, size_t _size, std::vector<uint8_t>& _in);
 
 		long long m_listen = -1;   // socket handles: int on POSIX, SOCKET on Windows
-		long long m_client = -1;
+		std::atomic<long long> m_client{-1};   // the status panel also reads it
+		std::vector<uint8_t> m_partial, m_pending;
+		size_t m_sent = 0;
 		int m_port = 0;
 		std::string m_name;
 		std::vector<std::string> m_pcPortIds;

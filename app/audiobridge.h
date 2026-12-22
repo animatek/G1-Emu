@@ -23,30 +23,50 @@ namespace g1app
 	template<size_t N> class FrameRing
 	{
 	public:
-		explicit FrameRing(const size_t _frames) : m_size(roundUp(_frames)), m_data(m_size * N) {}
+		using Frame = std::array<float, N>;
+		explicit FrameRing(const size_t _frames) : m_size(roundUp(_frames)), m_data(m_size) {}
 
 		size_t available() const { return m_write.load(std::memory_order_acquire) - m_read.load(std::memory_order_relaxed); }
-		size_t space() const { return m_size - (m_write.load(std::memory_order_relaxed) - m_read.load(std::memory_order_acquire)); }
 
-		bool push(const std::array<float, N>& _f)
+		// Copy a run before publishing the new cursor. Only the producer writes m_write
+		// and only the consumer writes m_read. Acquire the opposite cursor again if the
+		// first run fell short: the other thread may have made progress during the copy.
+		template<typename Fill> size_t write(const size_t _frames, Fill _fill)
 		{
-			if(space() == 0)
-				return false;
 			const auto w = m_write.load(std::memory_order_relaxed);
-			std::copy(_f.begin(), _f.end(), m_data.begin() + static_cast<std::ptrdiff_t>((w & (m_size - 1)) * N));
-			m_write.store(w + 1, std::memory_order_release);
-			return true;
+			size_t k = 0;
+			while(k < _frames)
+			{
+				const auto space = m_size - (w + k - m_read.load(std::memory_order_acquire));
+				if(!space)
+					break;
+				const auto end = k + std::min(_frames - k, space);
+				for(; k < end; ++k)
+					_fill(k, m_data[(w + k) & (m_size - 1)]);
+				m_write.store(w + k, std::memory_order_release);
+			}
+			return k;
 		}
 
-		bool pop(std::array<float, N>& _f)
+		template<typename Take> size_t read(const size_t _frames, Take _take)
 		{
-			if(available() == 0)
-				return false;
 			const auto r = m_read.load(std::memory_order_relaxed);
-			std::copy_n(m_data.begin() + static_cast<std::ptrdiff_t>((r & (m_size - 1)) * N), N, _f.begin());
-			m_read.store(r + 1, std::memory_order_release);
-			return true;
+			size_t k = 0;
+			while(k < _frames)
+			{
+				const auto ready = m_write.load(std::memory_order_acquire) - (r + k);
+				if(!ready)
+					break;
+				const auto end = k + std::min(_frames - k, ready);
+				for(; k < end; ++k)
+					_take(k, m_data[(r + k) & (m_size - 1)]);
+				m_read.store(r + k, std::memory_order_release);
+			}
+			return k;
 		}
+
+		bool push(const Frame& _f) { return write(1, [&](size_t, Frame& dst) { dst = _f; }) != 0; }
+		bool pop(Frame& _f) { return read(1, [&](size_t, const Frame& src) { _f = src; }) != 0; }
 
 		// Consumer only: release a batch without copying samples that will not be heard.
 		size_t skip(const size_t _frames)
@@ -60,8 +80,9 @@ namespace g1app
 	private:
 		static size_t roundUp(size_t _v) { size_t s = 1; while(s < _v) s <<= 1; return s; }
 		const size_t m_size;
-		std::vector<float> m_data;
-		std::atomic<size_t> m_write{0}, m_read{0};
+		std::vector<Frame> m_data;
+		alignas(64) std::atomic<size_t> m_write{0};
+		alignas(64) std::atomic<size_t> m_read{0};
 	};
 
 	class AudioBridge
@@ -138,24 +159,17 @@ namespace g1app
 			if(m_buffering && m_out.available() >= m_prefill + _frames)
 				m_buffering = false;
 
-			for(size_t k = 0; k < _frames; ++k)
+			// A device may reuse its input buffers for output, even during prefill.
+			pushInputs(_ins, _numIns, 0, _frames);
+			const auto got = m_buffering ? 0 : pull(_outs, _numOuts, 0, _frames);
+			if(!m_buffering && got < _frames)
 			{
-				std::array<float, Outs> f{};
-				if(!m_buffering && !m_out.pop(f))
-				{
-					m_buffering = true;	// the emulator is late: a gap
-					++m_xruns;
-				}
-				for(size_t c = 0; c < _numOuts; ++c)
-					if(_outs[c])
-						_outs[c][k] = c < Outs ? f[c] : 0.0f;
-
-				std::array<float, Ins> in{};
-				for(size_t c = 0; c < Ins && c < _numIns; ++c)
-					if(_ins[c])
-						in[c] = cleanInput(_ins[c][k]);
-				m_in.push(in);
+				m_buffering = true;
+				++m_xruns;
 			}
+			for(size_t c = 0; c < _numOuts; ++c)
+				if(_outs[c])
+					std::fill(_outs[c] + (c < Outs ? got : 0), _outs[c] + _frames, 0.0f);
 
 			// If the emulator runs ahead (its clock is not the sound card's), the cushion is
 			// trimmed so the latency does not grow without bound.
@@ -176,12 +190,12 @@ namespace g1app
 		// left untouched (audio thread).
 		size_t pull(float* const* _outs, const size_t _numOuts, const size_t _offset, const size_t _frames)
 		{
-			size_t k = 0;
-			for(std::array<float, Outs> f; k < _frames && m_out.pop(f); ++k)
+			return m_out.read(_frames, [&](size_t k, const auto& f)
+			{
 				for(size_t c = 0; c < _numOuts && c < Outs; ++c)
 					if(_outs[c])
 						_outs[c][_offset + k] = f[c];
-			return k;
+			});
 		}
 
 		// Throws away up to _frames frames; returns how many (audio thread).
@@ -193,14 +207,11 @@ namespace g1app
 		// The L/R inputs, for pullInput() to hand to DSP 0 (audio thread).
 		void pushInputs(const float* const* _ins, const size_t _numIns, const size_t _offset, const size_t _frames)
 		{
-			for(size_t k = 0; k < _frames; ++k)
+			m_in.write(_frames, [&](size_t k, auto& in)
 			{
-				std::array<float, Ins> in{};
-				for(size_t c = 0; c < Ins && c < _numIns; ++c)
-					if(_ins[c])
-						in[c] = cleanInput(_ins[c][_offset + k]);
-				m_in.push(in);
-			}
+				for(size_t c = 0; c < Ins; ++c)
+					in[c] = c < _numIns && _ins[c] ? cleanInput(_ins[c][_offset + k]) : 0.0f;
+			});
 		}
 
 	private:

@@ -7,18 +7,9 @@
 // This is not uniform across systems and it is worth knowing which is which:
 //   macOS   CoreMIDI creates them natively, with nothing to install. The best of the three.
 //   Linux   the ALSA sequencer does. The native backend (alsamidi.h) uses it directly.
-//   Windows only through Windows MIDI Services; with the older WinRT or WinMM backends JUCE
-//           cannot create one and createNewDevice returns nothing. When that happens this class
-//           still works for talking to real MIDI hardware, says so through virtualPorts(), and
-//           it is up to the caller to tell the user (see ROADMAP.md, point 5).
-//
-// addPort() can also be told to open an existing system MIDI device by name instead of creating
-// a new one, one name for the output half and one for the input half. This is the manual patch
-// used on Windows while Windows MIDI Services cannot own ports (Microsoft/MIDI issue #1047,
-// docs/windows-build.md): the user runs a loopback driver such as loopMIDI, names two ports "G1
-// PC Port" and "G1 MIDI" (or reuses whatever names loopMIDI gave them), points G1-Emu's Settings
-// at them, and points the editor at the very same names. Every other caller leaves the names
-// empty and behaviour is exactly as before.
+//   Windows this backend uses only devices explicitly selected in Settings.
+//           Automatic ports use WindowsMidi in the standalone. NME can always
+//           use the direct link when enabled, and plugins receive track MIDI.
 //
 // It implements MidiTransport, like AlsaMidi, so EmuHost does not care which one it has.
 
@@ -69,7 +60,7 @@ namespace g1app
 			if(_index < 0 || static_cast<size_t>(_index) >= m_ports.size())
 				return {};
 			const auto& port = m_ports[static_cast<size_t>(_index)];
-			return port.out ? port.out->getName().toStdString() : port.name.toStdString();
+			return port.out ? port.out->getName().toStdString() : std::string();
 		}
 
 		int addPort(const char* _name, const PortDevices& _manual = {}) override
@@ -79,10 +70,17 @@ namespace g1app
 			port.manual = _manual;
 			port.name = juce::String(m_clientName) + " " + _name;
 
+#ifdef _WIN32
+			if(!_manual.out.empty())
+				port.out = openExistingOutput(_manual.out);
+			if(!_manual.in.empty())
+				port.in = openExistingInput(_manual.in);
+#else
 			port.out = _manual.out.empty() ? juce::MidiOutput::createNewDevice(port.name)
 										   : openExistingOutput(_manual.out);
 			port.in = _manual.in.empty() ? juce::MidiInput::createNewDevice(port.name, &m_collector)
 										 : openExistingInput(_manual.in);
+#endif
 			if(!port.out || !port.in)
 				m_virtual = false;
 			if(port.in)
@@ -113,29 +111,29 @@ namespace g1app
 		// class that runs on all three).
 		std::string describe() const override
 		{
-			bool manual = false;
-			std::string detail;
-			const auto shown = [](const std::string& _s) { return _s.empty() ? std::string("auto") : _s; };
+			std::string chosen, missing;
+			auto show = [&](const std::string& direction, const std::string& name, const bool opened)
+			{
+				if(name.empty())
+					return;
+				auto& list = opened ? chosen : missing;
+				list += (list.empty() ? "" : ", ") + direction + "=" + name;
+			};
 			for(const auto& port : m_ports)
 			{
-				manual = manual || !port.manual.out.empty() || !port.manual.in.empty();
-				detail += (detail.empty() ? "" : ", ") + port.shortName + " out=" + shown(port.manual.out)
-					+ " in=" + shown(port.manual.in);
+				show(port.shortName + " out", port.manual.out, port.out != nullptr);
+				show(port.shortName + " in", port.manual.in, port.in != nullptr);
 			}
+			if(!missing.empty())
+				return "Could not open " + missing + ". Check Settings.";
+			if(!chosen.empty())
+				return "Manual MIDI: " + chosen;
 			if(m_virtual)
-				return manual ? "manual MIDI devices (patch until Windows MIDI Services can own ports): " + detail
-							  : "G1-Emu PC Port (editor) and G1-Emu MIDI";
-			if(manual)
-				// The user pointed Settings at real device names, and at least one of them could not
-				// be opened -- most likely the loopback driver was not running, or the names changed.
-				return "could not open one of the chosen MIDI devices: " + detail
-					+ "; check Settings and that the loopback driver is running";
-#if defined(_WIN32)
-			return "Windows did not create G1-Emu's owned MIDI ports; this Windows MIDI "
-				"Services version cannot expose the emulated instrument yet, pick manual MIDI "
-				"devices in Settings as a patch until it does";
+				return "G1-Emu PC Port (editor) and G1-Emu MIDI";
+#ifdef _WIN32
+			return "No automatic ports in this build. Use NME direct or select devices in Settings.";
 #else
-			return "no virtual MIDI ports on this system: no editor can reach the G1";
+			return "No virtual MIDI ports. NME can use the direct link.";
 #endif
 		}
 

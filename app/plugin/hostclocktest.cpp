@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -121,6 +122,27 @@ int main()
 		{
 			return x.frame == y.frame && x.size == y.size && x.b0 == y.b0 && x.b1 == y.b1 && x.b2 == y.b2;
 		}), "oversized and sliced blocks give the same MIDI clock");
+	}
+
+	// Broken transport data must never spin the callback, suppress live MIDI or leave
+	// the clock permanently stopped. This test also runs with -Ofast.
+	{
+		g1app::HostClock clock;
+		int starts = 0, stops = 0, ticks = 0;
+		const auto emit = [&](const g1app::HostClock::Event& e)
+		{
+			starts += e.bytes[0] == 0xfa;
+			stops += e.bytes[0] == 0xfc;
+			ticks += e.bytes[0] == 0xf8;
+		};
+		clock.process(true, 120.0, 0.0, 64, g_rate, emit);
+		for(double bad : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), 1e300})
+		{
+			clock.process(true, bad, 0.0, 64, g_rate, emit);
+			clock.process(true, 120.0, bad, 64, g_rate, emit);
+		}
+		clock.process(true, 120.0, 0.0, 64, g_rate, emit);
+		expect(starts == 2 && stops == 1 && ticks == 2, "invalid positions stop the clock once, valid tempo resumes it");
 	}
 
 	// The same in blocks of one frame, and of exactly one tick: nothing doubled or lost at the edges.

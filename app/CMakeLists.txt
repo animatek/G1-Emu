@@ -36,6 +36,18 @@ target_link_libraries(g1audiobridgetest PRIVATE Threads::Threads)
 add_test(NAME g1audiobridgetest COMMAND g1audiobridgetest)
 set_tests_properties(g1audiobridgetest PROPERTIES TIMEOUT 30 LABELS g1)
 
+# The log's per-DSP counts on every model, the Expanded's eight included. No ROM needed.
+add_executable(g1healthprobetest healthprobetest.cpp)
+target_link_libraries(g1healthprobetest PRIVATE g1Core)
+add_test(NAME g1healthprobetest COMMAND g1healthprobetest)
+set_tests_properties(g1healthprobetest PROPERTIES TIMEOUT 60 LABELS g1)
+
+# The shared banks when their file is in use or cannot be written. No ROM needed.
+add_executable(g1banksavetest banksavetest.cpp)
+target_link_libraries(g1banksavetest PRIVATE g1Core)
+add_test(NAME g1banksavetest COMMAND g1banksavetest)
+set_tests_properties(g1banksavetest PROPERTIES TIMEOUT 60 LABELS g1)
+
 # Parameter values as the editor reads them (g1Lib/g1format.h). No ROM needed.
 add_executable(g1formattest formattest.cpp)
 target_link_libraries(g1formattest PRIVATE g1Lib)
@@ -113,32 +125,7 @@ if(G1_BACKEND STREQUAL "juce")
 	target_compile_definitions(g1Host PUBLIC JUCE_STANDALONE_APPLICATION=1)
 	if(WIN32)
 		target_compile_definitions(g1Host PUBLIC JUCE_ASIO=1)
-		set(G1_WINDOWS_MIDI_SDK "" CACHE PATH "Experimental Windows MIDI Services SDK package (0.99.81)")
-		set(G1_CPPWINRT "" CACHE FILEPATH "C++/WinRT 3 cppwinrt.exe")
-		if(G1_WINDOWS_MIDI_SDK)
-			if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR CMAKE_SYSTEM_PROCESSOR MATCHES "[Aa][Rr][Mm]" OR CMAKE_GENERATOR_PLATFORM MATCHES "[Aa][Rr][Mm]")
-				message(FATAL_ERROR "The experimental Windows MIDI SDK integration currently supports x64 only")
-			endif()
-			set(G1_HAVE_WINDOWS_MIDI TRUE)
-			message(WARNING "Windows MIDI SDK preview: local development only; do not redistribute this runtime")
-			if(NOT EXISTS "${G1_CPPWINRT}")
-				message(FATAL_ERROR "G1_WINDOWS_MIDI_SDK requires G1_CPPWINRT")
-			endif()
-			execute_process(COMMAND "${G1_CPPWINRT}" -input sdk
-				-input "${G1_WINDOWS_MIDI_SDK}/ref/native/Windows.Devices.Midi2.winmd"
-				-output "${CMAKE_BINARY_DIR}/midi-projection" COMMAND_ERROR_IS_FATAL ANY)
-			target_sources(g1Host PRIVATE windowsmidi.cpp windowsmidi.h)
-			target_include_directories(g1Host PRIVATE "${CMAKE_BINARY_DIR}/midi-projection")
-			target_compile_definitions(g1Host PUBLIC G1_WINDOWS_MIDI=1)
-			target_link_libraries(g1Host PUBLIC runtimeobject)
-			function(g1_copy_midi_runtime target)
-				add_custom_command(TARGET ${target} POST_BUILD
-					COMMAND ${CMAKE_COMMAND} -E copy_if_different
-					"${G1_WINDOWS_MIDI_SDK}/runtimes/win-x64/native/Windows.Devices.Midi2.dll"
-					"${G1_WINDOWS_MIDI_SDK}/runtimes/win-x64/native/Windows.Devices.Midi2.pri"
-					"$<TARGET_FILE_DIR:${target}>")
-			endfunction()
-		endif()
+		include("${CMAKE_SOURCE_DIR}/cmake/WindowsMidi.cmake")
 	endif()
 else()
 	target_sources(g1Host PRIVATE alsamidi.h alsaaudio.h jackaudio.h)
@@ -163,13 +150,21 @@ endif()
 add_executable(g1run g1run.cpp)
 target_link_libraries(g1run PRIVATE g1Host)
 if(G1_HAVE_WINDOWS_MIDI)
-	g1_copy_midi_runtime(g1run)
 	add_executable(g1midicheck ../tools/g1midicheck.cpp)
 	target_link_libraries(g1midicheck PRIVATE g1Host)
-	g1_copy_midi_runtime(g1midicheck)
 endif()
 
 if(G1_HAVE_JUCE)
+	# Exercise the exact Windows UMP path on every CI system, including hosts
+	# with no usable Windows MIDI service, audio devices or ROM.
+	juce_add_console_app(g1midiumptest PRODUCT_NAME "g1midiumptest")
+	target_sources(g1midiumptest PRIVATE midiumptest.cpp midiump.cpp midiump.h pcbridgetest.cpp pcbridge.h)
+	target_compile_definitions(g1midiumptest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+	target_link_libraries(g1midiumptest PRIVATE g1Core juce::juce_audio_basics)
+	add_test(NAME g1midiumptest COMMAND g1midiumptest)
+	add_test(NAME g1pcbridgetest COMMAND g1midiumptest --pc-bridge)
+	set_tests_properties(g1midiumptest g1pcbridgetest PROPERTIES TIMEOUT 20 LABELS g1)
+
 	# The build's version for the Report issue button: the tag and commit when Git knows them.
 	execute_process(COMMAND git describe --tags --always --dirty
 		WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE g1_build_version

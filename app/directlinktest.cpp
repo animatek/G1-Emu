@@ -125,6 +125,18 @@ int main()
 	CHECK(readSome(intruder, 1).empty());
 	closeSock(intruder);
 
+	// A partial message must not lock every other user of the PC Port out
+	// if the client disappears. A real-time byte still goes straight through.
+	in.clear();
+	const uint8_t partial[] = {0xf0, 0x33, 0xf8, 0x40};
+	CHECK(::send(editor, reinterpret_cast<const char*>(partial), sizeof(partial), 0) == static_cast<int>(sizeof(partial)));
+	for(int i = 0; i < 100 && in.empty(); ++i)
+	{
+		first.poll(in);
+		std::this_thread::sleep_for(2ms);
+	}
+	CHECK(in == std::vector<uint8_t>{0xf8});
+
 	// The editor going away frees the link for the next one.
 	closeSock(editor);
 	for(int i = 0; i < 100 && first.editorConnected(); ++i)
@@ -133,6 +145,27 @@ int main()
 		std::this_thread::sleep_for(5ms);
 	}
 	CHECK(!first.editorConnected());
+	in.clear();
+	const auto next = connectTo(first.port());
+	for(int i = 0; i < 100 && !first.editorConnected(); ++i)
+	{
+		first.poll(in);
+		std::this_thread::sleep_for(2ms);
+	}
+	CHECK(readSome(next, hello.size()) == hello);
+	CHECK(::send(next, reinterpret_cast<const char*>(iam), 3, 0) == 3);
+	first.poll(in);
+	CHECK(in.empty());
+	CHECK(::send(next, reinterpret_cast<const char*>(iam + 3), sizeof(iam) - 3, 0) == static_cast<int>(sizeof(iam) - 3));
+	for(int i = 0; i < 100 && in.empty(); ++i)
+	{
+		first.poll(in);
+		std::this_thread::sleep_for(2ms);
+	}
+	CHECK(in == std::vector<uint8_t>(iam, iam + sizeof(iam)));
+	first.send(std::vector<uint8_t>(1024 * 1024 + 1, 0x33));
+	CHECK(!first.editorConnected());
+	closeSock(next);
 
 	first.stop();
 	second.stop();

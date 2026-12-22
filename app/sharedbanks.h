@@ -38,11 +38,12 @@ namespace g1app
 		// loads the file itself).
 		void adoptBase(const std::vector<uint8_t>& _flash);
 
-		enum class Sync { Written, Unchanged, Behind, Failed };
+		enum class Sync { Written, Unchanged, Behind, Failed, Busy };
 		// _flash is this G1's whole flash. Written when the file still had this G1's base (or there
 		// was none); then the base is _flash. Behind when another G1 wrote since: nothing is written.
 		// _withOs: the OS part goes too (the standalone's flash.bin always held its OS).
-		Sync sync(const std::vector<uint8_t>& _flash, bool _withOs, std::string& _note);
+		// _wait false: Busy at once when another G1 has the file, which a replay holds for seconds.
+		Sync sync(const std::vector<uint8_t>& _flash, bool _withOs, std::string& _note, bool _wait = true);
 		bool behind() const { return m_behind; }
 
 		// The location of a completed editor Store.
@@ -52,8 +53,10 @@ namespace g1app
 		};
 		// Read those positions from the instance's flash snapshot, then store the patches into
 		// the current shared memory using the OS. The live slots may already hold other patches.
+		// _again: the file could not be locked, read or written, so none went in and the same stores can
+		// be tried later. Not set for a patch the OS refused, which it would refuse again.
 		bool replay(const std::vector<uint8_t>& _rom, const std::vector<uint8_t>& _os, uint32_t _dspCount,
-			const std::vector<uint8_t>& _flash, const std::vector<Store>& _stores, std::string& _note);
+			const std::vector<uint8_t>& _flash, const std::vector<Store>& _stores, std::string& _note, bool* _again = nullptr);
 
 	private:
 		std::string m_path;

@@ -121,7 +121,11 @@ namespace g1plugin
 			juce::GZIPDecompressorInputStream zip(in);
 			juce::MemoryBlock plain;
 			juce::MemoryOutputStream out(plain, false);
-			out.writeFromInputStream(zip, -1);
+			// A flash image is 1 MiB. Allow for a sparse encoding, but never let
+			// a damaged project expand indefinitely in the host process.
+			constexpr int limit = 8 * 1024 * 1024;
+			if(out.writeFromInputStream(zip, limit + 1) > limit)
+				return false;
 			out.flush();
 			_data = toBytes(plain);
 			return true;
@@ -141,29 +145,42 @@ namespace g1plugin
 			return _n == 1 ? std::string("G1-Emu") : "G1-Emu " + std::to_string(_n);
 		}
 
-		int takeInstanceNumber(std::unique_ptr<g1app::FileLock>& _hold)
+		int takeInstanceNumber(std::unique_ptr<g1app::FileLock>& _hold, const bool _checkDevices)
 		{
 			std::set<juce::String> taken;
-			for(const auto& d : juce::MidiInput::getAvailableDevices())
-				taken.insert(d.name);
-			for(const auto& d : juce::MidiOutput::getAvailableDevices())
-				taken.insert(d.name);
+			if(_checkDevices)
+			{
+				for(const auto& d : juce::MidiInput::getAvailableDevices())
+					taken.insert(d.name);
+				for(const auto& d : juce::MidiOutput::getAvailableDevices())
+					taken.insert(d.name);
+			}
+			const auto directory = std::filesystem::path(g1app::defaultFlashPath()).parent_path() / "locks";
 			std::lock_guard<std::mutex> lock(g_instancesMutex);
-			for(int n = 1;; ++n)
+			for(int n = 1; n <= 256; ++n)
 			{
 				if(g_instances.count(n) || taken.count(juce::String(pcPortClient(n) + " PC Port")))
 					continue;
-				// A file lock and not juce::InterProcessLock: G1-Emu and G1-Emu Micro are two libraries in
-				// one host process, each with its own g_instances, and JUCE's fcntl lock does not keep one
-				// process from taking a number twice (two "G1-Emu 2 PC Port", 2026-11-03).
-				const auto lockPath = std::filesystem::path(g1app::defaultFlashPath()).parent_path() / "locks" / ("pcport-" + std::to_string(n) + ".lock");
+				// flock and LockFileEx also exclude another plugin library in this process.
+				const auto lockPath = directory / ("pcport-" + std::to_string(n) + ".lock");
 				auto hold = std::make_unique<g1app::FileLock>(lockPath.string(), false);
 				if(!hold->locked())
-					continue;
+				{
+					if(hold->busy())
+						continue;
+					break;	// read-only profile or failed open: trying the next number cannot fix it
+				}
 				_hold = std::move(hold);
 				g_instances.insert(n);
 				return n;
 			}
+			// A scanner may deny file creation. Keep an instance number for diagnostics, but
+			// never publish a MIDI port whose name we could not reserve across processes.
+			int local = 1;
+			while(g_instances.count(local))
+				++local;
+			g_instances.insert(local);
+			return local;
 		}
 
 		void releaseInstanceNumber(const int _n)
@@ -388,26 +405,30 @@ namespace g1plugin
 		m_instanceLock.reset();
 	}
 
-	// The G1's PC Port as a virtual MIDI port, for the editor (#8 will add a direct link beside it).
-	// G1_PLUGIN_PC_PORT=0 leaves it out.
+	// The G1's PC Port as a virtual MIDI port alongside the direct link.
 	void Processor::openPcPort()
 	{
 		if(const char* v = std::getenv("G1_PLUGIN_PC_PORT"); v && *v == '0')
-		{
 			m_pcProblem = "off (G1_PLUGIN_PC_PORT=0)";
+#ifdef _WIN32
+		// WinMM cannot publish endpoints. Do not enumerate the host's MIDI drivers for
+		// that: the track and the direct link need neither drivers nor a MIDI device.
+		else
+			m_pcProblem = "use the direct link for Animatek NME";
+#else
+		// The CLAP wrapper shuts JUCE down with its last instance. JUCE 8 never makes
+		// its MIDI singleton again and opening a port without it would crash.
+		else if(juce::ump::Endpoints::getInstance() == nullptr)
+			m_pcProblem = "JUCE MIDI shut down with the last instance. NME can still use the direct link";
+#endif
+		m_instance = takeInstanceNumber(m_instanceLock, m_pcProblem.empty());
+		if(!m_pcProblem.empty())
 			return;
-		}
-		// JUCE's MIDI endpoints are a singleton that JUCE 8 never makes again once it has shut
-		// down, and the CLAP wrapper shuts JUCE down with its last instance: the next instance in
-		// the same process finds none, and would crash on it. (Holding JUCE up from here is worse:
-		// it outlives the module when the host unloads it.)
-		if(juce::ump::Endpoints::getInstance() == nullptr)
+		if(!m_instanceLock)
 		{
-			m_pcProblem = "none in this instance: JUCE's MIDI was shut down with the last instance in this "
-				"process (CLAP). Reload the plugin, or keep one instance open, to have it";
+			m_pcProblem = "cannot reserve a unique MIDI port in the user profile. NME can still use the direct link";
 			return;
 		}
-		m_instance = takeInstanceNumber(m_instanceLock);
 		m_pcPort = std::make_unique<g1app::JuceMidi>(pcPortClient(m_instance).c_str());
 		m_pcIndex = m_pcPort->addPort("PC Port");
 	}
@@ -507,6 +528,9 @@ namespace g1plugin
 		m_engine.reset();
 		m_keeper.reset();
 		m_flashPending = false;
+		m_unsavedStores.clear();	// positions in the old G1's flash
+		m_saveFailed = false;
+		m_retryWait = 0;
 		if(m_rom.empty())
 			return;
 		// The model is the project's: one saved before there was a choice ran on a Regular.
@@ -555,6 +579,7 @@ namespace g1plugin
 		m_settingsTries = 0;
 		m_settingsWrittenAt = 0;
 		m_restoredShifts.reset();
+		m_hostClock = {};	// a new OS needs Start/Continue even if the host kept playing
 		m_systemMenu = false;
 		m_octaves = {};
 		for(size_t s = 0; s < m_octaveParams.size(); ++s)
@@ -591,6 +616,14 @@ namespace g1plugin
 		auto& mc = m_engine->mc();
 		for(size_t k = 0; k < 18; ++k)
 		{
+			// The Micro exposes the rack's parameter IDs for compatibility. It has
+			// no ADC for knobs 4-18, so only the host can supply their values.
+			if(g_microPlugin && k >= g_microKnobEntry.size())
+			{
+				m_lastAdc[k] = 0;
+				m_lastParam[k] = m_knobParams[k]->get();
+				continue;
+			}
 			const auto adc = readKnob(mc, k);
 			m_lastAdc[k] = adc;
 			m_knobParams[k]->setValueNotifyingHost(KnobParameter::toParam(adc));
@@ -707,8 +740,10 @@ namespace g1plugin
 		int latency = -1;
 		{
 			std::lock_guard<std::mutex> lock(m_lifecycle);
-			m_rate = _rate;
-			m_maxBlock = std::max(_maxBlock, 1);
+			// Hosts may probe the plugin with unset or sentinel values. Larger actual
+			// buffers are still processed in slices.
+			m_rate = g1app::HostClock::finite(_rate) && _rate >= 1.0 && _rate <= 768000.0 ? _rate : 48000.0;
+			m_maxBlock = std::clamp(_maxBlock, 1, 1 << 20);
 			m_prepared = true;
 			if(!m_engine)
 				createEngine(m_haveState ? &m_state : nullptr);
@@ -749,9 +784,11 @@ namespace g1plugin
 		if(!runner || frames <= 0)
 		{
 			_buffer.clear();
+			_midi.clear();	// the synth output must never echo its input
 			return;
 		}
 
+		auto block = runner->beginBlock(static_cast<size_t>(frames), isNonRealtime());
 		// Runner copies the inputs of each slice into its bridge before pulling any output into
 		// that slice. The host can alias input and output and exceed its announced block size.
 		const float* ins[2] = {};
@@ -779,7 +816,7 @@ namespace g1plugin
 		double tempo = 0.0, ppqAtStart = 0.0;
 		if(auto* head = getPlayHead())
 			if(const auto pos = head->getPosition())
-				if(const auto bpm = pos->getBpm(), ppq = pos->getPpqPosition(); bpm && ppq)
+				if(const auto bpm = pos->getBpm(), ppq = pos->getPpqPosition(); bpm && ppq && g1app::HostClock::validPosition(*bpm, *ppq, m_rate))
 				{
 					transport = true;
 					playing = pos->getIsPlaying();
@@ -837,7 +874,7 @@ namespace g1plugin
 		// Very large or fast blocks are split at about 240 clock ticks to leave room for track
 		// MIDI in the runner's queue. The clock comes first when events share a frame.
 		int sliceFrames = frames;
-		const double beatsPerFrame = (std::isfinite(tempo) && tempo > 0.0) ? tempo / 60.0 / m_rate : 0.0;
+		const double beatsPerFrame = tempo / 60.0 / m_rate;
 		if(playing && beatsPerFrame > 0.0)
 			sliceFrames = static_cast<int>(std::clamp(10.0 / beatsPerFrame, 1.0, static_cast<double>(frames)));
 		auto track = _midi.begin();
@@ -867,7 +904,7 @@ namespace g1plugin
 					sliceOuts[c] = outs[c] + base;
 			for(size_t c = 0; c < numIns; ++c)
 				sliceIns[c] = ins[c] + base;
-			runner->process(sliceOuts, 4, sliceIns, numIns, static_cast<size_t>(count), isNonRealtime());
+			runner->processSlice(sliceOuts, 4, sliceIns, numIns, static_cast<size_t>(count), block);
 			base += count;
 		}
 		// The buffer now carries what the G1's MIDI OUT sent, not the track's MIDI, which a host
@@ -906,6 +943,19 @@ namespace g1plugin
 		xml.setAttribute("randomExclude", juce::String(g1app::knobListToString(m_randomExclude)));
 		xml.setAttribute("programs", juce::String(programsToString()));
 		xml.setAttribute("gainDb", static_cast<double>(m_gainParam->get()));
+		// Hosts can flush, save, reopen and query parameters without a single
+		// audio block or timer tick. The slot uploads follow much later.
+		juce::StringArray shifts;
+		for(auto* p : m_octaveParams)
+			shifts.add(juce::String(p->get()));
+		xml.setAttribute("hostOctaves", shifts.joinIntoString(" "));
+		// Keep the host values even without the ROM, and for the Micro's rack-only
+		// parameter IDs. A running engine also saves its raw ADC/QSPI state below.
+		juce::StringArray knobs;
+		for(auto* p : m_knobParams)
+			knobs.add(juce::String(KnobParameter::toAdc(p->get())));
+		xml.setAttribute("knobs", knobs.joinIntoString(" "));
+		xml.setAttribute("volume", VolumeParameter::toAdc(m_volumeParam->get()));
 		return xml;
 	}
 
@@ -923,6 +973,23 @@ namespace g1plugin
 		m_seenGainDb = m_gainParam->get();	// a project's level is not one the user just set (#88)
 		m_selectedControllers = _xml.getBoolAttribute("midiCcSelectedSlots", false);	// the project's alone
 		m_octaveShift = _xml.getBoolAttribute("octaveShift", false);	// a project from before plays as a rack
+		const auto shifts = juce::StringArray::fromTokens(_xml.getStringAttribute("hostOctaves"), " ", {});
+		for(int s = 0; s < shifts.size() && s < static_cast<int>(m_octaveParams.size()); ++s)
+		{
+			auto& p = *m_octaveParams[static_cast<size_t>(s)];
+			constexpr auto maxShift = g1app::MidiRouting::MaxShift;
+			p.setValueNotifyingHost(p.convertTo0to1(static_cast<float>(std::clamp(shifts[s].getIntValue(), -maxShift, maxShift))));
+		}
+		const auto knobs = juce::StringArray::fromTokens(_xml.getStringAttribute("knobs"), " ", {});
+		for(int k = 0; k < knobs.size() && k < static_cast<int>(m_knobParams.size()); ++k)
+		{
+			if(!m_rom.empty() && (!g_microPlugin || static_cast<size_t>(k) < g_microKnobEntry.size()))
+				continue;	// knobsFromEngine restores these from the actual ADCs
+			const auto adc = static_cast<uint8_t>(std::clamp(knobs[k].getIntValue(), 1, 254));
+			m_knobParams[static_cast<size_t>(k)]->setValueNotifyingHost(KnobParameter::toParam(adc));
+		}
+		if(m_rom.empty() && _xml.hasAttribute("volume"))
+			m_volumeParam->setNotifyingHost(VolumeParameter::fromAdc(std::clamp(_xml.getIntAttribute("volume"), 0, 255)));
 		if(_xml.hasAttribute("randomExclude"))
 			m_randomExclude = g1app::knobListFromString(_xml.getStringAttribute("randomExclude").toStdString());
 	}
@@ -930,14 +997,8 @@ namespace g1plugin
 	juce::MemoryBlock Processor::settingsOnlyState()
 	{
 		auto xml = stateXml();
-		// The knobs, as far as the host has turned them: their positions, 1..254.
-		juce::StringArray knobs;
-		for(auto* p : m_knobParams)
-			knobs.add(juce::String(KnobParameter::toAdc(p->get())));
-		xml.setAttribute("knobs", knobs.joinIntoString(" "));
-		xml.setAttribute("volume", VolumeParameter::toAdc(m_volumeParam->get()));
-		if(m_engine && m_engine->mc().dspCount() == g1::g_microDsps)
-			xml.setAttribute("qspi", qspiToString(m_engine->mc()));
+		// Before activation the host's knobs and volume above are the complete
+		// state. There is no live QSPI image to append on a second save.
 		juce::MemoryBlock out;
 		copyXmlToBinary(xml, out);
 		return out;
@@ -1074,7 +1135,7 @@ namespace g1plugin
 			return;
 		const auto& flash = m_engine->mc().getFlash();
 		// A Store can finish after the timer's last poll or while the previous snapshot is saving.
-		if(m_flashPending || flash.programmedBytes() + flash.erasedSectors() != m_flashWritesSeen)
+		if(m_flashPending || m_saveFailed || flash.programmedBytes() + flash.erasedSectors() != m_flashWritesSeen)
 			startSync(true);
 	}
 
@@ -1099,8 +1160,13 @@ namespace g1plugin
 			}
 			m_flashWritesSeen = writes;
 			flash = m_engine->mc().getFlash().data();
+			// Those of a save that failed first; their positions are read from this newer snapshot.
+			if(m_saveFailed.exchange(false))
+				stores.swap(m_unsavedStores);
 			if(m_keeper)
-				stores = m_keeper->takeStores();
+				for(const auto& s : m_keeper->takeStores())
+					if(std::none_of(stores.begin(), stores.end(), [&](const auto& _o) { return _o.bank == s.bank && _o.position == s.position; }))
+						stores.push_back(s);
 		}
 		m_flashPending = false;
 		m_syncBusy = true;
@@ -1108,6 +1174,7 @@ namespace g1plugin
 		auto job = [this, flash = std::move(flash), stores = std::move(stores), rom = m_rom, os = m_engineOs, dsps = m_engineDsps, instance]
 		{
 			std::string note;
+			bool again = false;
 			auto result = m_shared.sync(flash, false, note);
 			if(result == g1app::SharedBanks::Sync::Written)
 				g1app::logEvent("shared memory: written by instance " + std::to_string(instance) + " (" + m_shared.path() + ")");
@@ -1118,12 +1185,20 @@ namespace g1plugin
 						"with no Store from an editor to put in again (a panel store, a bank sent, a delete): not written. Load the plugin again to see the shared banks.");
 				else
 				{
-					m_shared.replay(rom, os, dsps, flash, stores, note);
+					m_shared.replay(rom, os, dsps, flash, stores, note, &again);
 					g1app::logEvent("shared memory: instance " + std::to_string(instance) + " was behind another G1; " + note);
 				}
 			}
 			else if(result == g1app::SharedBanks::Sync::Failed)
+			{
+				again = true;
 				g1app::logEvent("shared memory: " + note);
+			}
+			if(again)
+			{
+				m_unsavedStores = stores;
+				m_saveFailed = true;
+			}
 			m_syncBusy = false;
 		};
 		if(_wait)
@@ -1204,11 +1279,14 @@ namespace g1plugin
 
 	void Processor::setStateInformation(const void* _data, const int _size)
 	{
+		// Invalid chunks must leave a playing instance and its unsaved slots intact.
+		if(!_data || _size <= 0 || _size > 16 * 1024 * 1024)
+			return;
 		juce::MemoryBlock state(_data, static_cast<size_t>(std::max(_size, 0)));
 		// A project saved by a G1-Emu set to the Micro (before the Micro was a plugin of its own), or the
 		// other way round: its flash is the other model's, and a rack started on a Micro's flash hangs at
 		// boot. Not loaded; this instance stays as it is.
-		if(const auto xml = getXmlFromBinary(state.getData(), static_cast<int>(state.getSize())); xml && xml->hasTagName(g_stateTag))
+		if(const auto xml = getXmlFromBinary(_data, _size); xml && xml->hasTagName(g_stateTag))
 		{
 			const auto saved = modelFromString(xml->getStringAttribute("model"));
 			if((saved == Model::Micro) != g_microPlugin)
@@ -1218,6 +1296,8 @@ namespace g1plugin
 				return;
 			}
 		}
+		else
+			return;
 		{
 			std::lock_guard<std::mutex> lock(m_pendingMutex);
 			m_pending = std::move(state);
@@ -1352,7 +1432,18 @@ namespace g1plugin
 					m_flashPending = true;
 				}
 				// Into the shared memory once the OS has been quiet a moment (a Store writes in bursts).
-				if(m_flashPending && m_runner && !m_restoring && !m_syncBusy && now - m_flashChangedAt >= SyncQuietMs
+				if(!m_syncBusy && !m_flashPending)
+				{
+					if(m_saveFailed)
+					{
+						m_flashPending = true;
+						m_retryFrom = now;
+						m_retryWait = m_retryWait ? std::min<uint32_t>(m_retryWait * 2, 300000) : 10000;
+					}
+					else
+						m_retryWait = 0;
+				}
+				if(m_flashPending && m_runner && !m_restoring && !m_syncBusy && (!m_retryWait || now - m_retryFrom >= m_retryWait) && now - m_flashChangedAt >= SyncQuietMs
 					&& now - m_engineCreatedAt >= QuietStartMs)
 					startSync(false);
 				const auto revision = m_keeper ? m_keeper->revision() : 0u;

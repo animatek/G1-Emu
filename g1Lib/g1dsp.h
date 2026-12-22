@@ -125,7 +125,7 @@ namespace g1
 		void runUntil(uint64_t _cycles);
 		template<bool Profile> void runUntilImpl(uint64_t _cycles);
 		bool skipIdle(uint64_t _target);
-		bool idleLoopInPlace() const;
+		bool idleLoopInPlace();
 		void drainAudio();
 		void codecTick();
 		bool irqdEnabled();
