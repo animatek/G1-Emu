@@ -24,7 +24,7 @@ namespace g1app
 	public:
 		// _device is empty for the system default, or the name of one to open. _autoConnect is
 		// unused here: there is no graph to patch into, the device is simply opened.
-		JuceAudio(const std::string& _device, const float _gain, const std::string& _type = {})
+		JuceAudio(const std::string& _device, const float _gain, const std::string& _type = {}, const bool _inputs = true)
 			: m_bridge(_gain)
 		{
 			m_manager = std::make_unique<juce::AudioDeviceManager>();
@@ -42,7 +42,7 @@ namespace g1app
 				// the same device, which is when combining never happens; otherwise this
 				// settles for the output alone, which every card has, and drops the inputs.
 				error = m_manager->initialiseWithDefaultDevices(
-					sameDefaultInputAndOutput() ? static_cast<int>(AudioBridge::Ins) : 0,
+					_inputs && sameDefaultInputAndOutput() ? static_cast<int>(AudioBridge::Ins) : 0,
 					static_cast<int>(AudioBridge::Outs));
 				// A card with fewer than four outputs: ask again for a plain stereo pair.
 				if(error.isNotEmpty())
@@ -63,8 +63,9 @@ namespace g1app
 				}
 				juce::AudioDeviceManager::AudioDeviceSetup setup;
 				setup.outputDeviceName = _device;
-				setup.inputDeviceName = _device;
-				error = m_manager->initialise(static_cast<int>(AudioBridge::Ins),
+				if(_inputs)
+					setup.inputDeviceName = _device;
+				error = m_manager->initialise(_inputs ? static_cast<int>(AudioBridge::Ins) : 0,
 					static_cast<int>(AudioBridge::Outs), nullptr, false, {}, &setup);
 				// _device may name a device good for output only (or only for input): on a
 				// split-device Mac "Built-in Output" answers to no input by that name. Settle
