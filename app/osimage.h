@@ -31,6 +31,10 @@ namespace g1app
 	// A file that is an updater or a bare OS image. _why says what is wrong when it returns false.
 	bool readOsFile(const std::string& _path, OsImage& _out, std::string& _why);
 
+	// The same, for the Micro model: an updater for another model and a bare image of the rack's OS are refused,
+	// with _why saying so. With the rack's OS a Micro boots and answers NME, and stays silent.
+	bool readMicroOs(const std::string& _path, OsImage& _out, std::string& _why);
+
 	// For a file picked as a ROM that is not one: if it is an OS image or an updater (what G1-Mods' builder
 	// gives for a Micro, what update mode saves), a sentence saying where it goes. Empty when it is neither.
 	std::string osImageHint(const std::string& _path);

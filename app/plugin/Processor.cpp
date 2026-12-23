@@ -1245,12 +1245,8 @@ namespace g1plugin
 	bool Processor::setMicroOs(const juce::File& _file, std::string& _why)
 	{
 		g1app::OsImage image;
-		if(!g1app::readOsFile(_file.getFullPathName().toStdString(), image, _why) || (image.fromUpdater && !image.isMicro()))
-		{
-			if(_why.empty())
-				_why = "That updater is for another model: \"" + image.model + "\".";
+		if(!g1app::readMicroOs(_file.getFullPathName().toStdString(), image, _why))
 			return false;
-		}
 		g1app::HostOptions options;
 		options.load(g1app::defaultSettingsPath());
 		options.microOs = _file.getFullPathName().toStdString();

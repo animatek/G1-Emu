@@ -414,7 +414,7 @@ namespace g1gui
 				std::string osWhy;
 				// A Micro's OS (an image, or a Micro updater) picked where the ROM goes: say so, and offer to use it
 				// as the Micro's OS, which is what was meant (Javier, twice, 2026-10-29).
-				if(g1app::readOsFile(path, os, osWhy) && (!os.fromUpdater || os.isMicro()))
+				if(g1app::readMicroOs(path, os, osWhy))
 				{
 					juce::AlertWindow::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon)
 						.withTitle("That is an OS, not a ROM")
@@ -474,10 +474,10 @@ namespace g1gui
 				return;
 			g1app::OsImage image;
 			std::string why;
-			if(!g1app::readOsFile(file.getFullPathName().toStdString(), image, why) || (image.fromUpdater && !image.isMicro()))
+			if(!g1app::readMicroOs(file.getFullPathName().toStdString(), image, why))
 			{
 				juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Not the Micro Modular's OS",
-					file.getFullPathName() + "\n\n" + (why.empty() ? juce::String("That updater is for another model: \"") + image.model + "\"." : juce::String(why)));
+					file.getFullPathName() + "\n\n" + juce::String(why));
 				return;
 			}
 			m_host.options().microOs = file.getFullPathName().toStdString();

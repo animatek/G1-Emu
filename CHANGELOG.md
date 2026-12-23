@@ -5,6 +5,10 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-24
+
+- [App] Claude: **a Micro no longer takes the rack's OS** (Javier's own settings had one). A bare image does not name its model, and with the rack's the Micro started, answered NME and stayed silent. The rack's is now told by its count of DSPs, 8 or 4 (`NOTES.md`). Choosing one says what is wrong with it, and one already in the settings is passed over for the Micro's in the G1-Emu folder. `G1_OS` still wins whatever it is. Checked: `g1osimagetest` has cases with made-up images, and it now says of each file given whether it fits the Micro: 13 real ones, updates and G1-Mods builds for both models, all told right.
+
 ## 2026-12-23
 
 - [Plugin] Claude: **G1-Emu Micro runs its one DSP on the runner's thread**, with no second thread that mostly spins (Javier: many instances, light). A Micro that falls back to a Regular for want of its OS keeps the threads. New `g1runnertest --instances N`: N in one process behind one audio thread, dropouts and CPU after the boot. Ryzen 7 5700X, 256-frame blocks at 48 kHz, one light patch, 5 s each: 24 Micros play with no dropouts serially (11.8 cores) and 30 do not; on threads 20 do (12.2 cores) and 24 do not; 8 of them take 2.8 cores against 4.6. The cost: one alone has less headroom (3.4x real time offline against 5.5x). `g1runnertest` offline renders identical whatever the blocks in both modes; `g1vst3check` on the Micro VST3 logs "DSPs serial" and gives the same output in both modes, including four checks that fail in both (no patches in the scratch banks, PC Port names, octave shift on reopening). Not tried in a DAW nor with heavy patches.

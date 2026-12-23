@@ -37,6 +37,35 @@ namespace g1app
 		}
 	}
 
+	namespace
+	{
+		// A bare image names no model. The rack's OS notes how many DSPs it found, 8 or 4, with two writes to
+		// one byte of its RAM, a few instructions apart; the Micro's only ever writes 1 (NOTES.md, "The
+		// official OS update"). So in the factory OS, in 3.03b and in what G1-Mods builds from them.
+		bool countsRackDsps(const std::vector<uint8_t>& _bytes)
+		{
+			constexpr size_t length = 8, near = 64;
+			const auto writes = [&](const size_t _at, const uint8_t _count)		// move.b #_count,(xxx).l
+			{
+				return _at + length <= _bytes.size() && _bytes[_at] == 0x13 && _bytes[_at + 1] == 0xfc && _bytes[_at + 2] == 0 && _bytes[_at + 3] == _count;
+			};
+			for(size_t i = 0; i + length <= _bytes.size(); i += 2)
+			{
+				if(!writes(i, 8))
+					continue;
+				for(size_t j = i > near ? i - near : 0; j < i + near; j += 2)
+					if(writes(j, 4) && std::memcmp(&_bytes[i + 4], &_bytes[j + 4], 4) == 0)
+						return true;
+			}
+			return false;
+		}
+
+		bool fitsMicro(const OsImage& _os)
+		{
+			return _os.fromUpdater ? _os.isMicro() : !countsRackDsps(_os.bytes);
+		}
+	}
+
 	bool OsImage::isMicro() const
 	{
 		return isMicroName(model);
@@ -108,6 +137,21 @@ namespace g1app
 		return true;
 	}
 
+	bool readMicroOs(const std::string& _path, OsImage& _out, std::string& _why)
+	{
+		OsImage os;
+		if(!readOsFile(_path, os, _why))
+			return false;
+		if(!fitsMicro(os))
+		{
+			_why = os.fromUpdater ? "that updater is for another model: \"" + os.model + "\""
+				: "it is the Nord Modular's OS (rack or keyboard), not the Micro Modular's: the Micro would start and stay silent";
+			return false;
+		}
+		_out = std::move(os);
+		return true;
+	}
+
 	std::string osImageHint(const std::string& _path)
 	{
 		OsImage os;
@@ -115,7 +159,7 @@ namespace g1app
 		if(!readOsFile(_path, os, why))
 			return {};
 		return std::string("That is an OS image") + (os.fromUpdater ? " (a Clavia updater)" : "") + ", not a ROM. "
-			+ (os.isMicro() || !os.fromUpdater
+			+ (fitsMicro(os)
 				? "A Micro Modular's OS goes in Settings > Micro OS (the Choose... in its own row, below the model). "
 				: "")
 			+ "To install an OS into a G1, use Settings > OS... > Update mode and NME's Device > Update Synth OS.";
@@ -127,7 +171,7 @@ namespace g1app
 		std::string why;
 		if(!_setting.empty())
 		{
-			if(readOsFile(_setting, _out, why))
+			if(readMicroOs(_setting, _out, why))
 			{
 				_note = "Micro OS: " + _setting;
 				return true;
@@ -157,7 +201,7 @@ namespace g1app
 			for(const auto& path : candidates)
 			{
 				OsImage os;
-				if(readOsFile(path, os, why) && (!os.fromUpdater || os.isMicro()))
+				if(readMicroOs(path, os, why))
 				{
 					_out = std::move(os);
 					_note += "Micro OS: " + path;

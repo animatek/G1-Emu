@@ -146,8 +146,7 @@ namespace g1plugin
 			g1app::OsImage os;
 			std::string why;
 			std::vector<uint8_t> romBytes;
-			if(G1_PLUGIN_MICRO && !g1app::inspectRom(file.getFullPathName().toStdString(), romBytes).ok() && g1app::readOsFile(file.getFullPathName().toStdString(), os, why)
-				&& (!os.fromUpdater || os.isMicro()))
+			if(G1_PLUGIN_MICRO && !g1app::inspectRom(file.getFullPathName().toStdString(), romBytes).ok() && g1app::readMicroOs(file.getFullPathName().toStdString(), os, why))
 			{
 				juce::AlertWindow::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon)
 					.withTitle("That is an OS, not a ROM")

@@ -74,6 +74,11 @@ rack's `$181801`/`$181802`), so its codec framing differs. No LCD (`$202004`–`
 touched); the knobs are still read through `$202000`/`$202800`. The update holds only the OS: the
 Micro's boot ROM is not in it.
 
+A bare image does not say which of the two it is, and with the rack's OS the Micro model boots,
+answers NME and gives nothing but its DC offset. Those writes tell them apart: only the rack's has
+`move.b #8` and `move.b #4` to the same byte, a few instructions apart (`$10BAF2` in the factory OS,
+`$10BB12` in 3.03b and in G1-Mods' builds), and `readMicroOs` (`app/osimage.cpp`) refuses it.
+
 ## Micro Modular in G1-Emu
 
 (2026-10-26, issue #82.) `G1_MODEL=micro` builds one DSP (`g1::g_microDsps`) and, with
