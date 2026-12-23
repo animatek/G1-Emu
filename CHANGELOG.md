@@ -7,6 +7,7 @@ Older entries cite their commit by hand.
 
 ## 2026-12-24
 
+- [Core] Claude: **much less memory: from 110 to 30 MB for a Micro, 379 to 61 for a Regular and 736 to 100 for an Expanded** (Javier: many instances, light). The DSP library gives each DSP four audio queues of 32768 frames, 84 MB, for hosts that empty them on another thread. Here the DSP's own thread does, every 1024 cycles, and 11 frames is the most that ever waited: they now hold 256. Checked: `golden.sh` byte-identical for the 10 patches on a Regular and on an Expanded, all 26 `g1` tests, and the peak proportional memory of `g1runnertest` on each model.
 - [App] Claude: **a Micro no longer takes the rack's OS** (Javier's own settings had one). A bare image does not name its model, and with the rack's the Micro started, answered NME and stayed silent. The rack's is now told by its count of DSPs, 8 or 4 (`NOTES.md`). Choosing one says what is wrong with it, and one already in the settings is passed over for the Micro's in the G1-Emu folder. `G1_OS` still wins whatever it is. Checked: `g1osimagetest` has cases with made-up images, and it now says of each file given whether it fits the Micro: 13 real ones, updates and G1-Mods builds for both models, all told right.
 
 ## 2026-12-23

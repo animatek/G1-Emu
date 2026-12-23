@@ -552,6 +552,12 @@ and keeps 23 small patches. What changed, and what the move turned up:
 - **Neither are the link receivers** (see "How it is emulated" above): their divider is all ones,
   which a core patch takes as "never serve" (a huge divider would overflow the signed tick counter
   after ~41 minutes).
+- **The audio queues hold 256 frames, not 32768** (`RingBufferSize`). There are four per DSP, 84 MB
+  written whole at the start. Upstream's hosts empty them on another thread; here `drainAudio` empties
+  the output ones on the DSP's own thread every 1024 cycles, and the input ones only keep the 64 empty
+  frames of the start. The most that ever waited in an output one is 11 (boot, upload and notes on the
+  three models, and with `G1_ESSI_TX_PER_WORD=1`). A full one would stop its DSP for good, since the
+  thread that waits is the one that empties it.
 - **The JIT's limits stay** (unlinked blocks of 32, one loop iteration per block): longer or linked
   blocks serve the peripherals too late for the G1 and lose sample clocks; see
   `docs/core-upgrade-plan.md`, step 4.

@@ -37,6 +37,14 @@ g1_dsp_replace(jitblock.cpp
 	"if(!isRep && !isFastInterrupt && _config.maxInstructionsPerBlock > 0 && numInstructions >= _config.maxInstructionsPerBlock)"
 	"if(!isFastInterrupt && _config.maxInstructionsPerBlock > 0 && numInstructions >= _config.maxInstructionsPerBlock)")
 
+# Every DSP carried four audio queues of 32768 frames, 84 MB, all of it touched at the start: 340 MB on a
+# Regular, 675 MB on an Expanded. Upstream's hosts take their audio out of them on another thread. Here
+# drainAudio empties the output ones on the DSP's own thread every 1024 cycles, about a sample, and the
+# input ones never hold more than the 64 empty frames of the start (g1dsp.cpp).
+g1_dsp_replace(audio.h
+	"static constexpr uint32_t RingBufferSize = 8192 * 4;"
+	"static constexpr uint32_t RingBufferSize = 256;")
+
 # The ESSI clock converts its delay in cycles into instructions by the measured ratio, rounded to
 # serve early, never late. It rounded the cycles per instruction up to a whole number: the G1's DSPs
 # run ~2.1 cycles per instruction, taken as 3, so each wait ended at two thirds of the way and the
