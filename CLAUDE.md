@@ -83,7 +83,8 @@ mono buses Out 1..4, off until the host turns them on (#27); a channel on both g
 `g1pluginfx` builds the same sources as **G1-Emu FX** (`G1_PLUGIN_FX=1`, VST3 category Fx, CLAP
 audio-effect): the only difference is that its In L/R is on from the start, for hosts that never
 offer an instrument's input (#76). Both share the instance numbers and the PC Port names.
-**Threads:** every instance runs its DSPs on threads. Serial for the second and later ones was tried
+**Threads:** a G1-Emu Micro runs its one DSP on the runner's thread (`g1runnertest --instances N` measures
+many at once); every rack instance runs its DSPs on threads. Serial for the second and later ones was tried
 and dropped (2026-10-26): it halves the CPU with the default patch, but real patches need more than
 a core serially and a second instance alone dropped out in Bitwig. `Engine` still takes `_threaded`;
 `G1_THREADS=0/1` overrides it.

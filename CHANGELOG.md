@@ -5,6 +5,10 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-23
+
+- [Plugin] Claude: **G1-Emu Micro runs its one DSP on the runner's thread**, with no second thread that mostly spins (Javier: many instances, light). A Micro that falls back to a Regular for want of its OS keeps the threads. New `g1runnertest --instances N`: N in one process behind one audio thread, dropouts and CPU after the boot. Ryzen 7 5700X, 256-frame blocks at 48 kHz, one light patch, 5 s each: 24 Micros play with no dropouts serially (11.8 cores) and 30 do not; on threads 20 do (12.2 cores) and 24 do not; 8 of them take 2.8 cores against 4.6. The cost: one alone has less headroom (3.4x real time offline against 5.5x). `g1runnertest` offline renders identical whatever the blocks in both modes; `g1vst3check` on the Micro VST3 logs "DSPs serial" and gives the same output in both modes, including four checks that fail in both (no patches in the scratch banks, PC Port names, octave shift on reopening). Not tried in a DAW nor with heavy patches.
+
 ## 2026-12-22
 
 - [Log] Claude: **on an Expanded, a note no longer writes past the end of the log's `HealthProbe`.** It kept four link-miss counts, one per DSP, and an Expanded has eight: 32 bytes went over the next member of `EmuHost` or `Runner` (since a419875, so alpha.32 has it). Now sized with `g_maxDsps`. New ROM-free `g1healthprobetest` with guard words after the probe: 4 overwritten before the fix, none after, on the three models. Found by Codex's interrupted review.

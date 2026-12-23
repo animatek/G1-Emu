@@ -1,6 +1,7 @@
 // g1runnertest: the plugin's Runner without a DAW.
 //
 //   g1runnertest [--realtime] [--burst K] [--seconds N] [--program N]
+//   g1runnertest --instances N [--seconds S]
 //
 // G1_MODEL=expanded runs it on an Expanded (8 DSPs): the outputs then come from DSP 7.
 //
@@ -18,6 +19,9 @@
 //      and Nuendo, REAPER's anticipative FX, #86): it keeps up to K + 1 blocks ready before they
 //      play, so it rests and then calls K blocks back to back. Counts the dropouts, the blocks that
 //      waited for the worker, and the blocks that were not ready when they were due to play.
+//   5. with --instances N, alone: N of them in this process, called one after another by a single
+//      audio thread, as a DAW does with N tracks. The first 6 s (the boot) do not count. Prints
+//      the dropouts and the CPU all of them take. G1_THREADS=0/1 to compare.
 //
 // Exit code 77 (skipped) without a ROM, 1 if the renders differ or a dropout hides sound (one
 // while the G1 is silent, as it is while it loads a patch, hides nothing and is only reported).
@@ -251,6 +255,72 @@ namespace
 		return 0;
 	}
 
+	// --instances N: see the top of the file.
+	int manyInstances(const Setup& _s, const size_t _count, const double _seconds)
+	{
+		constexpr size_t block = 256;
+		constexpr double bootSeconds = 6.0;
+		std::vector<std::unique_ptr<g1app::Engine>> engines;
+		std::vector<std::unique_ptr<g1app::Runner>> runners;
+		for(size_t i = 0; i < _count; ++i)
+		{
+			engines.push_back(makeEngine(_s));
+			runners.push_back(std::make_unique<g1app::Runner>(*engines.back(), g_rate, block, 36.0f));
+		}
+		std::vector<float> buf[4];
+		for(auto& b : buf)
+			b.assign(block, 0.0f);
+		float* outs[4] = {buf[0].data(), buf[1].data(), buf[2].data(), buf[3].data()};
+		std::vector<uint64_t> before(_count, 0);
+		std::vector<float> peaks(_count, 0.0f);
+		double cpuStart = 0;
+		auto wallStart = std::chrono::steady_clock::now();
+		const auto start = wallStart;
+		const auto bootBlocks = static_cast<size_t>(bootSeconds * g_rate / block);
+		const auto blocks = bootBlocks + static_cast<size_t>(_seconds * g_rate / block);
+		for(size_t b = 0; b < blocks; ++b)
+		{
+			if(b == bootBlocks)
+			{
+				for(size_t i = 0; i < _count; ++i)
+					before[i] = runners[i]->stats().xruns;
+				cpuStart = processCpuSeconds();
+				wallStart = std::chrono::steady_clock::now();
+			}
+			for(size_t i = 0; i < _count; ++i)
+			{
+				if(b == bootBlocks)
+				{
+					const uint8_t note[3] = {0x90, 60, 100};
+					runners[i]->queueMidi(0, note, 3);
+				}
+				runners[i]->process(outs, 4, nullptr, 0, block, false);
+				if(b >= bootBlocks)
+					for(const auto v : buf[0])
+						peaks[i] = std::max(peaks[i], std::fabs(v));
+			}
+			const auto deadline = start + std::chrono::nanoseconds(static_cast<int64_t>(1e9 * static_cast<double>((b + 1) * block) / g_rate));
+			const auto left = std::chrono::duration_cast<std::chrono::microseconds>(deadline - std::chrono::steady_clock::now());
+			if(left.count() > 0)
+				g1::preciseSleep(left);
+		}
+		const auto wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - wallStart).count();
+		const auto cores = (processCpuSeconds() - cpuStart) / wall;
+		uint64_t xruns = 0;
+		size_t hit = 0, sounding = 0;
+		for(size_t i = 0; i < _count; ++i)
+		{
+			const auto x = runners[i]->stats().xruns - before[i];
+			xruns += x;
+			hit += x != 0;
+			sounding += peaks[i] > 1e-3f;
+		}
+		std::printf("%zu instances (%s): %llu dropouts in %zu of them, %zu sounding, %.2f cores, %.2f each, %.1f s in %.1f s\n", _count,
+			engines[0]->mc().threaded() ? "threads" : "serial", static_cast<unsigned long long>(xruns), hit, sounding, cores,
+			cores / static_cast<double>(_count), _seconds, wall);
+		return xruns ? 1 : 0;
+	}
+
 	// --presets-upload DIR: the Presets page's Load .pch through the runner, with the keeper and the
 	// settings link beside it as in the plugin. DIR holds packet-NN.syx for slot A (g1patchtest
 	// ... --dump-packets DIR). The keeper hears the presets link's packets as an editor's upload,
@@ -308,7 +378,7 @@ namespace
 int main(int _argc, char** _argv)
 {
 	bool realtime = false;
-	size_t burst = 0;
+	size_t burst = 0, instances = 0;
 	double seconds = 8.0;
 	std::string presetsDir;
 	for(int i = 1; i < _argc; ++i)
@@ -317,6 +387,8 @@ int main(int _argc, char** _argv)
 			realtime = true;
 		else if(!std::strcmp(_argv[i], "--burst") && i + 1 < _argc)
 			burst = static_cast<size_t>(std::max(1, std::atoi(_argv[++i])));
+		else if(!std::strcmp(_argv[i], "--instances") && i + 1 < _argc)
+			instances = static_cast<size_t>(std::max(1, std::atoi(_argv[++i])));
 		else if(!std::strcmp(_argv[i], "--program") && i + 1 < _argc)
 			g_program = std::atoi(_argv[++i]);
 		else if(!std::strcmp(_argv[i], "--presets-upload") && i + 1 < _argc)
@@ -362,6 +434,8 @@ int main(int _argc, char** _argv)
 	}
 	std::printf("ROM %s, flash: %s\n", search.path.c_str(), setup.flash.empty() ? "factory (no patches: expect silence)" : "copy of the standalone's");
 
+	if(instances)
+		return manyInstances(setup, instances, seconds);
 	if(!presetsDir.empty())
 		return presetsUpload(setup, presetsDir);
 

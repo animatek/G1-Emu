@@ -560,14 +560,16 @@ namespace g1plugin
 			else
 				m_microFallback = true;
 		}
-		// Every instance runs its DSPs on threads. Serial was tried for the second and later ones (it
+		// A rack runs its DSPs on threads. Serial was tried for the second and later ones (it
 		// costs about half the CPU with the default patch) and failed with real patches: ButohDrone and
 		// ArpeggiRama need more than one core serially, and a second instance alone dropped out
-		// (Bitwig, 2026-10-26). G1_THREADS=0 still runs one serially, to try it.
+		// (Bitwig, 2026-10-26). A Micro has one DSP and fits in a core several times over, so it runs
+		// on the runner's thread alone: a second one would mostly spin, and with many instances those
+		// spinning threads take the cores the others need. G1_THREADS=0/1 overrides both.
 		m_engineOs = os;
 		m_engineDsps = dsps;
 		m_shared.setPath(g1app::SharedBanks::pathFor(dsps));
-		auto engine = std::make_unique<g1app::Engine>(m_rom, os, dsps, true);
+		auto engine = std::make_unique<g1app::Engine>(m_rom, os, dsps, dsps != g1::g_microDsps);
 		g1app::logEvent("engine: model " + std::string(modelToString(m_model)) + ", " + std::to_string(dsps) + " DSPs"
 			+ (m_microFallback ? ", NO Micro OS, running as a Regular: " : m_model == Model::Micro ? ", " : "")
 			+ (m_model == Model::Micro ? m_microNote : std::string()) + ", instance " + std::to_string(m_instance)
