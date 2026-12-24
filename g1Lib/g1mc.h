@@ -201,7 +201,10 @@ namespace g1
 		void execPit(uint32_t _cycles);
 		void logUnknown(uint32_t _addr, bool _write, uint32_t _value);
 
-		std::vector<uint8_t> m_mem;		// ROM + RAM in one block
+		// ROM + RAM in one block. calloc: the system gives it zeroed as it is touched, so the half
+		// megabyte between them, and the RAM the OS never reaches, take none of the host's.
+		struct Free { void operator()(uint8_t* _p) const { std::free(_p); } };
+		std::unique_ptr<uint8_t[], Free> m_mem;
 		Flash m_flash;					// $300000
 		std::map<uint32_t, UnknownAccess> m_unknown;
 		std::vector<HostAccess> m_hostTrace;

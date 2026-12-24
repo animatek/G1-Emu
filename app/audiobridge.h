@@ -14,8 +14,10 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
-#include <vector>
+#include <memory>
+#include <new>
 
 namespace g1app
 {
@@ -24,7 +26,11 @@ namespace g1app
 	{
 	public:
 		using Frame = std::array<float, N>;
-		explicit FrameRing(const size_t _frames) : m_size(roundUp(_frames)), m_data(m_size) {}
+		explicit FrameRing(const size_t _frames) : m_size(roundUp(_frames)), m_data(static_cast<Frame*>(std::calloc(m_size, sizeof(Frame))))
+		{
+			if(!m_data)
+				throw std::bad_alloc();
+		}
 
 		size_t available() const { return m_write.load(std::memory_order_acquire) - m_read.load(std::memory_order_relaxed); }
 
@@ -79,8 +85,10 @@ namespace g1app
 
 	private:
 		static size_t roundUp(size_t _v) { size_t s = 1; while(s < _v) s <<= 1; return s; }
+		// calloc: a ring nobody writes to (the inputs, in a host that gives none) takes no real memory.
+		struct Free { void operator()(Frame* _p) const { std::free(_p); } };
 		const size_t m_size;
-		std::vector<Frame> m_data;
+		std::unique_ptr<Frame[], Free> m_data;
 		alignas(64) std::atomic<size_t> m_write{0};
 		alignas(64) std::atomic<size_t> m_read{0};
 	};

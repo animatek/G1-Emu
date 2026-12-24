@@ -286,6 +286,34 @@ g1_dsp_replace(jitdspregpoolregpair.cpp
 			// The halves stay marked as written: only they are stored back (see cmake/Dsp56300.cmake).
 ]=])
 
+# The interpreter's table of decoded instructions: 48 bytes per word of program memory, 3 MB per DSP,
+# made and filled in JIT builds too, which only ever reset its entries. It is made now when the
+# interpreter first runs (G1_INTERP, jitdiff, jitprobe).
+g1_dsp_replace(dsp.cpp
+	"\t\tclearOpcodeCache();\n\n\t\tresetHW();"
+	"\t\tif constexpr(!g_useJIT)\n\t\t\tclearOpcodeCache();\n\n\t\tresetHW();")
+g1_dsp_replace(dsp.cpp
+	"if (_offset < m_opcodeCache.size() && oldValue != _value)"
+	"if (_offset < mem.sizeP() && oldValue != _value)")
+g1_dsp_replace(dsp.h
+	[=[		ASMJIT_FORCE_INLINE void execInterpreter() noexcept
+		{
+]=]
+	[=[		ASMJIT_FORCE_INLINE void execInterpreter() noexcept
+		{
+			if(ASMJIT_UNLIKELY(m_opcodeCache.empty()))
+				clearOpcodeCache();
+]=])
+
+# The JIT's two tables, one entry per word of program memory, take real memory a block at a time, and
+# the G1's code fits in 4096 words: blocks of half the size, the smallest that Windows can map (64 KB).
+g1_dsp_replace(jitblockchain.cpp
+	"m_jitFuncs.init(pSize, &funcCreate);"
+	"m_jitFuncs.init(pSize, &funcCreate, 8192);")
+g1_dsp_replace(jitblockchain.cpp
+	"\t\t\t\tnew (&_ptr[i]) JitCacheEntry();\n\t\t});"
+	"\t\t\t\tnew (&_ptr[i]) JitCacheEntry();\n\t\t}, 8192);")
+
 foreach(source IN LISTS g1_dsp_files)
 	get_filename_component(name "${source}" NAME)
 	configure_file("${g1_dsp_prepare}/${name}" "${g1_dsp_overlay}/${name}" COPYONLY)
@@ -304,3 +332,27 @@ endforeach()
 set_property(TARGET dsp56kEmu PROPERTY SOURCES "${g1_dsp_build_sources}")
 target_include_directories(dsp56kEmu BEFORE PUBLIC "${CMAKE_BINARY_DIR}/g1-dsp")
 target_include_directories(dsp56kEmu PRIVATE "${g1_dsp_source}")
+
+# Every region of a DSP's memory map is locked in RAM (mlock), which also occupies it. One of them is
+# 4 MB that only catch accesses outside the chip's memory, mapped 48 times over: every DSP held them
+# for nothing, 16 MB on a Regular and 32 on an Expanded. What a DSP really uses, all of it well under
+# a megabyte per region, stays locked. Windows locks nothing.
+get_target_property(g1_dsp_base dsp56kBase SOURCE_DIR)
+get_target_property(g1_dsp_base_sources dsp56kBase SOURCES)
+set(g1_dsp_mmu "${g1_dsp_prepare}/mmuhelper.cpp")
+configure_file("${g1_dsp_base}/mmuhelper.cpp" "${g1_dsp_mmu}" COPYONLY)
+g1_dsp_replace(mmuhelper.cpp
+	"\t\t\tmlock(p, _byteSize);"
+	"\t\t\tif(_byteSize < 0x100000)\n\t\t\t\tmlock(p, _byteSize);")
+configure_file("${g1_dsp_mmu}" "${CMAKE_BINARY_DIR}/g1-dsp/dsp56kBase/mmuhelper.cpp" COPYONLY)
+set(g1_dsp_base_build_sources)
+foreach(source IN LISTS g1_dsp_base_sources)
+	get_filename_component(name "${source}" NAME)
+	if(name STREQUAL "mmuhelper.cpp")
+		list(APPEND g1_dsp_base_build_sources "${CMAKE_BINARY_DIR}/g1-dsp/dsp56kBase/mmuhelper.cpp")
+	else()
+		list(APPEND g1_dsp_base_build_sources "${g1_dsp_base}/${name}")
+	endif()
+endforeach()
+set_property(TARGET dsp56kBase PROPERTY SOURCES "${g1_dsp_base_build_sources}")
+target_include_directories(dsp56kBase PRIVATE "${g1_dsp_base}")

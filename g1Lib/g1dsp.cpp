@@ -116,10 +116,10 @@ namespace g1
 
 		// Program memory full of RTS: a jump into garbage does not compile odd things.
 		for(dsp56k::TWord i = 0; i < m_memory.sizeP(); ++i)
-		{
 			m_memory.set(dsp56k::MemArea_P, i, 0x00000c);
-			m_dsp.getJit().notifyProgramMemWrite(i);
-		}
+		// Nothing is compiled yet, so the last address is enough: it is what sizes the JIT's table where it
+		// grows on demand (macOS). Telling it of each one gave the whole table memory of its own.
+		m_dsp.getJit().notifyProgramMemWrite(m_memory.sizeP() - 1);
 
 		auto& clock = m_periph.getEssiClock();
 		clock.setClockSource(dsp56k::EsxiClock::ClockSource::Cycles);

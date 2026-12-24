@@ -1,6 +1,7 @@
 #include "engine.h"
 
 #include <algorithm>
+#include <mutex>
 
 namespace g1app
 {
@@ -38,6 +39,22 @@ namespace g1app
 			_pos += 4;
 			return true;
 		}
+
+		// A megabyte that is the same for every engine with the same ROM and OS: those of one process
+		// (a DAW with several instances) share it.
+		std::shared_ptr<const std::vector<uint8_t>> sharedFactory(const std::vector<uint8_t>& _flash)
+		{
+			static std::mutex mutex;
+			static std::vector<std::weak_ptr<const std::vector<uint8_t>>> known;
+			const std::lock_guard<std::mutex> lock(mutex);
+			known.erase(std::remove_if(known.begin(), known.end(), [](const auto& _w) { return _w.expired(); }), known.end());
+			for(const auto& w : known)
+				if(auto s = w.lock(); s && *s == _flash)
+					return s;
+			auto s = std::make_shared<const std::vector<uint8_t>>(_flash);
+			known.push_back(s);
+			return s;
+		}
 	}
 
 	Engine::Engine(const std::vector<uint8_t>& _rom, const std::vector<uint8_t>& _os, const uint32_t _dspCount, const bool _threaded) : m_mc(std::make_unique<g1::Microcontroller>(_rom, _dspCount, _threaded))
@@ -45,8 +62,8 @@ namespace g1app
 		m_customOs = !_os.empty() && m_mc->installOsInFlash(_os);
 		if(!m_customOs)
 			m_mc->installRomOsInFlash();
-		m_factory = m_mc->getFlash().data();
-		m_factoryHash = fnv1a(m_factory);
+		m_factory = sharedFactory(m_mc->getFlash().data());
+		m_factoryHash = fnv1a(*m_factory);
 	}
 
 	Engine::~Engine() = default;
@@ -65,21 +82,23 @@ namespace g1app
 	// patch storage is formatted), and without them it formats the flash, banks and all.
 	void Engine::useOwnOs(std::vector<uint8_t>& _flash) const
 	{
-		std::copy_n(m_factory.begin() + 8, 4, _flash.begin() + 8);
-		const size_t len = (static_cast<size_t>(m_factory[8]) << 24 | static_cast<size_t>(m_factory[9]) << 16
-			| static_cast<size_t>(m_factory[10]) << 8 | m_factory[11]) + 4;
-		std::copy_n(m_factory.begin() + 0x20, std::min(len, OsBytes - 0x20), _flash.begin() + 0x20);
+		const auto& factory = *m_factory;
+		std::copy_n(factory.begin() + 8, 4, _flash.begin() + 8);
+		const size_t len = (static_cast<size_t>(factory[8]) << 24 | static_cast<size_t>(factory[9]) << 16
+			| static_cast<size_t>(factory[10]) << 8 | factory[11]) + 4;
+		std::copy_n(factory.begin() + 0x20, std::min(len, OsBytes - 0x20), _flash.begin() + 0x20);
 	}
 
 	std::vector<uint8_t> Engine::userState() const
 	{
 		const auto& flash = m_mc->getFlash().data();
+		const auto& factory = *m_factory;
 		std::vector<uint8_t> runs;
 		uint32_t count = 0;
 		size_t i = 0;
 		while(i < flash.size())
 		{
-			if(flash[i] == m_factory[i])
+			if(flash[i] == factory[i])
 			{
 				++i;
 				continue;
@@ -87,7 +106,7 @@ namespace g1app
 			const size_t begin = i;
 			size_t last = i;	// the last byte that differs
 			for(size_t j = i + 1; j < flash.size() && j - last <= g_joinGap; ++j)
-				if(flash[j] != m_factory[j])
+				if(flash[j] != factory[j])
 					last = j;
 			put32(runs, static_cast<uint32_t>(begin));
 			put32(runs, static_cast<uint32_t>(last + 1 - begin));
@@ -129,7 +148,7 @@ namespace g1app
 			*_otherOs = otherOs;
 
 		// Checked in full before anything is written, so a damaged state changes nothing.
-		auto flash = m_factory;
+		auto flash = *m_factory;
 		for(uint32_t r = 0; r < count; ++r)
 		{
 			uint32_t offset = 0, length = 0;

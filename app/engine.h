@@ -64,7 +64,7 @@ namespace g1app
 
 	private:
 		std::unique_ptr<g1::Microcontroller> m_mc;
-		std::vector<uint8_t> m_factory;
+		std::shared_ptr<const std::vector<uint8_t>> m_factory;	// shared by the process's engines
 		uint32_t m_factoryHash = 0;
 
 		void useOwnOs(std::vector<uint8_t>& _flash) const;

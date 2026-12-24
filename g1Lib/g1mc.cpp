@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <new>
 
 // The spin hint the worker threads use while they wait for the next block. __builtin_ia32_pause
 // is GCC and Clang's; MSVC has no such builtin, and _M_X64 is defined there too, so guarding by
@@ -36,9 +37,11 @@ namespace
 
 namespace g1
 {
-	Microcontroller::Microcontroller(const std::vector<uint8_t>& _rom, const uint32_t _dspCount, const bool _threaded) : m_mem(g_memSize, 0), m_dspCount(_dspCount > g_regularDsps ? g_expandedDsps : _dspCount > g_microDsps ? g_regularDsps : g_microDsps), m_sci(getQSM(), static_cast<float>(g_sciRate))
+	Microcontroller::Microcontroller(const std::vector<uint8_t>& _rom, const uint32_t _dspCount, const bool _threaded) : m_mem(static_cast<uint8_t*>(std::calloc(g_memSize, 1))), m_dspCount(_dspCount > g_regularDsps ? g_expandedDsps : _dspCount > g_microDsps ? g_regularDsps : g_microDsps), m_sci(getQSM(), static_cast<float>(g_sciRate))
 	{
-		std::copy_n(_rom.begin(), std::min<size_t>(_rom.size(), g_romSize), m_mem.begin());
+		if(!m_mem)
+			throw std::bad_alloc();
+		std::copy_n(_rom.begin(), std::min<size_t>(_rom.size(), g_romSize), m_mem.get());
 		// G1_RAMNOISE=seed: the RAM starts full of noise, as a real G1's does at power-on, not cleared;
 		// for finding code that reads RAM it never wrote (G1-Mods: a hang at power-on, 2026-11-21).
 		if(const char* noise = std::getenv("G1_RAMNOISE"))
@@ -209,14 +212,14 @@ namespace g1
 		const uint32_t len = (g_romOsLongs - 1) * 4;	// the loader copies (len >> 2) + 1 long words
 		for(int i = 0; i < 4; ++i)	// big endian, as the 68k reads it
 			flash[8 + static_cast<size_t>(i)] = static_cast<uint8_t>(len >> (24 - 8 * i));
-		std::copy_n(m_mem.begin() + g_romOsOffset, std::min<uint32_t>(bytes, g_romSize - g_romOsOffset), flash.begin() + 0x20);
+		std::copy_n(m_mem.get() + g_romOsOffset, std::min<uint32_t>(bytes, g_romSize - g_romOsOffset), flash.begin() + 0x20);
 	}
 
 	uint16_t Microcontroller::readImm16(const uint32_t _addr)
 	{
 		if(m_hangCheck)
 			busCheck(_addr & 0xffffff, 2, false);
-		return mc68k::memoryOps::readU16(m_mem.data(), _addr & (g_memSize - 1));
+		return mc68k::memoryOps::readU16(m_mem.get(), _addr & (g_memSize - 1));
 	}
 
 	uint32_t Microcontroller::exec()
@@ -237,14 +240,14 @@ namespace g1
 		if(m_hangCheck && !m_hangUpdate && (getSR() & 0x0700) == 0x0700)
 		{
 			const auto pc = getPC();
-			if(pc < g_memSize - 1 && !(pc & 1) && mc68k::memoryOps::readU16(m_mem.data(), pc) == 0x60fe)
+			if(pc < g_memSize - 1 && !(pc & 1) && mc68k::memoryOps::readU16(m_mem.get(), pc) == 0x60fe)
 				hang("the CPU spins in `bra *` with the interrupts masked: the OS's default handler, an exception nobody expected", pc, "at");
 		}
 		if(m_spWordOn && getPC() == m_spWordPc && m_spWordReports < 4000)
 		{
 			++m_spWordReports;
 			const auto sp = getAReg(7);
-			const auto w = mc68k::memoryOps::readU16(m_mem.data(), (sp + m_spWordOff) & 0x1ffffe);
+			const auto w = mc68k::memoryOps::readU16(m_mem.get(), (sp + m_spWordOff) & 0x1ffffe);
 			std::printf("SPWORD %.3f pc %06x sp %06x word %04x d0 %08x d2 %08x d5 %08x%s\n", static_cast<double>(m_ucCycles) * 1000.0 / g_ucClock, getPC(), sp, w,
 				getDReg(0), getDReg(2), getDReg(5), (w & 0xff00) ? "  <-- HIGH BYTE SET" : "");
 		}
@@ -622,7 +625,7 @@ namespace g1
 		if(addr < g_memSize)
 		{
 			if(!m_written.empty()) checkUninit(addr, 2);
-			return mc68k::memoryOps::readU16(m_mem.data(), addr);
+			return mc68k::memoryOps::readU16(m_mem.get(), addr);
 		}
 		if(isInternalPeripheral(addr))
 		{
@@ -699,7 +702,7 @@ namespace g1
 		if(addr < g_memSize)
 		{
 			markWritten(addr, 2);
-			mc68k::memoryOps::writeU16(m_mem.data(), addr, _val);
+			mc68k::memoryOps::writeU16(m_mem.get(), addr, _val);
 			return;
 		}
 		if(isInternalPeripheral(addr))
