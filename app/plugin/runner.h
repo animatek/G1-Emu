@@ -146,9 +146,12 @@ namespace g1app
 			uint64_t frame = 0;		// the output frame at which the G1 gets it
 			uint8_t size = 0;
 			uint8_t bytes[3] = {};
+
+			bool isNoteOn() const { return (bytes[0] & 0xf0) == 0x90 && size == 3 && bytes[2] != 0; }
 		};
 
 		void run();
+		void deliver(const Event& _e);
 
 		Engine& m_engine;
 		MidiTransport* const m_pcPort;
@@ -169,7 +172,7 @@ namespace g1app
 		MidiRouting m_midiRouting;		// the worker's: the track's notes, by each slot's octave shift
 		std::atomic<bool> m_selectedControllers{false};	// MIDI CC Mode on Selected Slots (setSelectedControllers)
 		std::atomic<bool> m_octaveShift{false};			// Octave Shift On (setOctaveShift)
-		std::vector<uint8_t> m_routed;
+		std::vector<uint8_t> m_routed;					// deliver()
 		std::vector<uint8_t> m_editorHeld;	// worker thread: the editor's bytes, held while the keeper uploads a slot
 		pcsysex::SysexTracker m_editorSysex;			// worker thread: the editor's bytes in the G1 stop inside a SysEx (#81)
 

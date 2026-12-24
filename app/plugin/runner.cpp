@@ -80,6 +80,11 @@ namespace g1app
 	{
 		m_quit = true;
 		m_thread.join();
+		// What the host sent in its last blocks and is still queued: the G1 goes on in the next runner, where
+		// a key would stay down if its note-off were lost. Not the notes themselves, which would sound then.
+		for(; const auto* e = m_events.front(); m_events.pop())
+			if(!e->isNoteOn())
+				deliver(*e);
 		// The totals, whatever the dropout lines above caught (they come only every 100).
 		{
 			std::lock_guard<std::mutex> statsLock(m_statsMutex);
@@ -111,6 +116,18 @@ namespace g1app
 		std::copy_n(_data, _size, e.bytes);
 		if(!m_events.push(e))
 			++m_dropped;
+	}
+
+	void Runner::deliver(const Event& _e)
+	{
+		// Each note moved by its slot's octave shift, which the OS keeps but does not apply
+		// (with Octave Shift On).
+		auto& mc = m_engine.mc();
+		m_routed.clear();
+		m_midiRouting.apply(mc, MidiRouting::layout(m_settings, m_selectedControllers, m_octaveShift), _e.bytes, _e.size, m_routed);
+		for(const auto b : m_routed)
+			mc.getSci().write(b);
+		m_midiIn += _e.size;
 	}
 
 	Runner::Block Runner::beginBlock(const size_t _frames, const bool _offline)
@@ -356,15 +373,9 @@ namespace g1app
 				// late start's debt was forgiven has a frame + skew below zero, which wraps.
 				if(e->frame > produced - skew)
 					break;
-				// Each note moved by its slot's octave shift, which the OS keeps but does not apply
-				// (with Octave Shift On).
-				m_routed.clear();
-				m_midiRouting.apply(mc, MidiRouting::layout(m_settings, m_selectedControllers, m_octaveShift), e->bytes, e->size, m_routed);
-				for(const auto b : m_routed)
-					mc.getSci().write(b);
-				m_midiIn += e->size;
-				// A note (on, with a velocity) is what should make a sound: the clock does not count.
-				midiIn |= (e->bytes[0] & 0xf0) == 0x90 && e->size == 3 && e->bytes[2] != 0;
+				deliver(*e);
+				// A note is what should make a sound: the clock does not count.
+				midiIn |= e->isNoteOn();
 				m_events.pop();
 			}
 			if(midiIn)

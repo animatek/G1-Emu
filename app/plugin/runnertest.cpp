@@ -12,7 +12,8 @@
 //   2. offline, blocks of random sizes from 1 to 512, same announced maximum and so same latency.
 //      The note must land on the same G1 frame whatever the blocks: the two renders must be
 //      identical, bit for bit.
-//      Before them, a worker that starts late: the MIDI queued meanwhile must still arrive.
+//      Before them, a worker that starts late: the MIDI queued meanwhile must still arrive. And a
+//      note-off in the last block before the host stops: no key may stay down in the next run.
 //   3. with --realtime: blocks of 256 frames paced by the wall clock, as an audio callback would
 //      be called, counting dropouts.
 //   4. with --burst K: blocks of 512 called as a prefetch thread calls them (ASIO-Guard in Cubase
@@ -239,6 +240,51 @@ namespace
 		return bytes == 6;
 	}
 
+	double dbfs(const std::vector<float>& _x, size_t _from, size_t _to);
+
+	// A key let go in the last block before the host stops: the runner ends before that note-off's time
+	// comes, and the G1, which goes on in the next one, must hear it all the same. Needs a patch that
+	// sounds with a note and only with it: the flash's first, or --program N.
+	bool lastNoteOff(const Setup& _s)
+	{
+		auto engine = makeEngine(_s);
+		std::vector<float> x;
+		const auto play = [&](g1app::Runner& _r, const double _seconds)
+		{
+			float block[4][256];
+			float* outs[4] = {block[0], block[1], block[2], block[3]};
+			x.clear();
+			for(size_t i = 0; i < static_cast<size_t>(_seconds * g_rate) / 256; ++i)
+			{
+				_r.process(outs, 4, nullptr, 0, 256, true);
+				x.insert(x.end(), block[0], block[0] + 256);
+			}
+			return dbfs(x, x.size() / 2, x.size());
+		};
+		const uint8_t on[3] = {0x90, 60, 100}, off[3] = {0x80, 60, 0};
+		double before, held;
+		{
+			g1app::Runner runner(*engine, g_rate, 256, 36.0f);
+			play(runner, 4.0);
+			if(g_program >= 0)
+			{
+				const uint8_t program[2] = {0xc0, static_cast<uint8_t>(g_program)};
+				runner.queueMidi(0, program, 2);
+			}
+			before = play(runner, 3.0);
+			runner.queueMidi(0, on, 3);
+			held = play(runner, 1.0);
+			runner.queueMidi(0, off, 3);
+			play(runner, 256.0 / g_rate);
+		}
+		g1app::Runner runner(*engine, g_rate, 256, 36.0f);
+		const auto after = play(runner, 6.0);
+		const bool tells = before < held - 20.0;
+		std::printf("note-off, then stop:       %.1f dBFS before, %.1f held, %.1f in the next run%s\n", before, held, after,
+			tells ? "" : " (says nothing: this patch does not wait for a note)");
+		return !tells || after < held - 20.0;
+	}
+
 	double dbfs(const std::vector<float>& _x, const size_t _from, const size_t _to)
 	{
 		double peak = 0;
@@ -445,6 +491,12 @@ int main(int _argc, char** _argv)
 	if(!stalledStart(setup))
 	{
 		std::puts("FAIL: MIDI queued before the worker caught up never arrived");
+		failed = 1;
+	}
+
+	if(!lastNoteOff(setup))
+	{
+		std::puts("FAIL: a note-off sent just before the host stopped never arrived");
 		failed = 1;
 	}
 
