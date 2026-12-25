@@ -84,6 +84,10 @@ namespace g1gui
 		virtual bool canRestart() const { return false; }
 		virtual void restart() {}
 		virtual juce::String restartNote() const { return {}; }	// what a restart keeps and loses, for the question
+		// The scope (Scope.h: the outputs and a probe into a DSP's memory), where the host has one: the
+		// standalone's, in a window of its own. The extras drawer shows its button only then.
+		virtual bool canScope() const { return false; }
+		virtual void openScope() {}
 	};
 
 	// The panel is drawn from the PNGs in skin/ (built in as G1Skin), laid out in the background's
@@ -545,6 +549,7 @@ namespace g1gui
 		juce::ToggleButton m_followToggle{"Knob Follows Patch"};
 		IconButton m_restart{"Restart", IconButton::Icon::Restart};	// where the host can (canRestart)
 		juce::TextButton m_about{"About"};		// the credits, the licenses and Animatek NME (AboutView)
+		juce::TextButton m_scope{"Scope"};		// where the host has one (canScope)
 		// The pages over the knobs, each button a switch with its LED lit while its page shows; with
 		// neither, the synth's panel.
 		PageButton m_presetsPage{"Presets"}, m_settingsPage{"Settings"};

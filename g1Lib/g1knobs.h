@@ -142,6 +142,7 @@ namespace g1
 	private:
 		static bool inRam(const uint32_t _a) { return _a >= 0x100000 && _a < 0x200000; }
 
+	public:
 		// Where the running OS keeps its type table: the immediate of its own movea.l at TypeTableSite
 		// when the instruction is there (opcode $2x7C, the address in RAM), else Clavia's place.
 		uint32_t typeTable(const uint32_t _os)
@@ -155,6 +156,8 @@ namespace g1
 			}
 			return TypeTable + _os;
 		}
+
+	private:
 
 		uint32_t read32(const uint32_t _a)
 		{

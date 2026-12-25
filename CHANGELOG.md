@@ -79,6 +79,128 @@ Older entries cite their commit by hand.
   arm64 only: the x86-64 JIT path uses the same emitter calls and has not run; the interpreter's
   path (a build without the JIT) is compiled, not run.
 
+## 2026-12-18
+
+- [Tests] zombieFredrik, Claude: `g1probetest` builds on Windows: it set `G1_THREADS` with POSIX `setenv`, which
+  MSVC lacks (C3861, PR #100's Windows CI); now `_putenv_s` there, as `jitfailtest` does, and only when
+  `G1_THREADS` is not set already. Checked: `g1probetest` on macOS, all ok with a clean HOME.
+
+## 2026-12-17
+
+- [GUI] zombieFredrik, Claude: the Scope button sits between the panel functions' variants (A-D) and About, 64 px
+  wide: counted from About alone it ran under D, which came later. Checked: G1_SNAPSHOTS' drawer picture at 1200.
+
+## 2026-12-16
+
+- [GUI] zombieFredrik, Claude: the scope and the audio output that follows the system's default, carried onto upstream main
+  (which has the Micro model): `KnobMap::typeTable` public again, as the scope's cell map reads it. Checked: g1gui builds
+  on macOS and runs as a Micro with G1-Mods' R25 image. Local branch micro-scope, not pushed.
+
+## 2026-12-15
+
+- [Audio] Claude: **the JUCE backend follows the system's output** (macOS first; `app/juceaudio.h`).
+  With no device named (Settings' "System default", the default for a new settings file, or
+  `G1_AUDIO` empty) it opens the default output and, once a second on the window's message thread,
+  opens the new one when the default changes: headphones plugged in no longer leave it playing on
+  the speakers. A device named in the settings that is not there, at the start or later, gives the
+  system's default output instead of "no sound: No such device", and the named one again once it is
+  back. What it opens that way is the output alone, never an input: a Bluetooth headset with its
+  microphone open drops to its hands-free mode (16 kHz mono), and an input on another device makes
+  CoreAudio combine the two. A named device keeps its inputs as before (`audioInputs`). Every switch
+  is an `audio:` line in g1-emu.log and on stdout, and the status's audio figure follows; the rate is
+  the new device's own, set in the bridge as at a start. Nothing in the emulation changes, so the
+  scope goes on across a switch. g1run, which has no message loop, does not follow. Checked with
+  `g1audiotest` (new, in ctest): the choice through headphones plugged in and out, a headset as the
+  default, a named headset missing, coming back and going; with `G1_AUDIOTEST_OPEN=1` on this Mac,
+  silent: a missing named device opens the default output (Externa hörlurar, 48 kHz, no input), a
+  check with nothing changed switches nothing, and a real switch to another output (DELL U2720Q) and
+  back, with the bridge at the device's rate. And a G1_SNAPSHOTS run of the app with `G1_AUDIO=
+  "CoreAudio: Fredriks-not-here"`: the log says so and plays on the default; no switch in 25 s.
+  Not checked here: a real change of the system's default (it would move the running emulator's
+  sound), nor a 44.1 kHz device.
+
+- [GUI] Claude: **the scope's probes by module, four of them, lined up with the outputs.** Each of
+  four probes is picked from a menu of the running patches' module outputs, named as the editor
+  shows them ("StrikeFold (5) out", "OscA (1) slv", with the voice when there are several, the slot
+  when more than one is in use, "Common" for the common area); the cell list beside names its rows
+  the same way. Where the cells are is read from the OS's own records (`g1Lib/g1cells.h`), as its
+  output relocation ($1243DA factory, $1243FA 3.03b) computes them: a module instance's first cell at
+  +$00, one per output in the editor's connector order; per voice a 14-byte record at +$228 of the
+  section (DSP, the voice's first cell); Keyboard, KeyboardPatch and MIDIGlobal as the OS treats
+  them; a cell of 64 or more in Y memory. The number of outputs comes from the type's object, so
+  G1-Mods' escape types are named too; the connectors' names from NME's module descriptions (built
+  in, plus `G1_MODULES_XML`), "out"/"out n" for a type it does not describe. A probe on a module
+  output follows it when the patch changes. All probes are read at the same sample clock, so probes
+  on different modules are in phase; **Align** (on by default) delays each by the samples its DSP is
+  ahead of the outputs, measured constant: 1 + 10 per link (31 on DSP 0, 21, 11, 1 on DSP 3 of a
+  Regular), the same for every voice, one more for a module linked after the output module (as on
+  the G1). Triggers on any probe; one gain for the outputs and one for all probes. `Probe` has six
+  channels (two outputs, four probes); `Dsp::LinkLatency` names the link's 8 blocks for both.
+  `preparePch` takes `G1_MODULES_XML` too (the bench's variable), so the GUI's Load .pch and the
+  test read patches with G1-Mods' modules. Checked with `g1probetest`, extended: every DSP's link
+  leads output 1 by exactly what `probeLatency` says (30, 20, 10, 0); the cells the OS's records give
+  are each written by a store in their DSP's program and, where they move, the one before the outputs
+  follows output 1 at the probe latency; on SimpleOSC (1 and 4 voices: each voice's OscA cell plays
+  its own note), PolyGateTest (8 voices: voice 7 in Y:$00, voice 8 on DSP 1, all four checked), and
+  G1-Mods' dirtyspike-strikefold on the r15 image (OscA, DirtySpike, LFOA, StrikeFold named, types
+  169 and 130; StrikeFold follows output 1 at 32, being linked after 2Output); two probes on one cell
+  draw the same trace and, aligned, a probe and output 1 line up at lag 0; probes on and off still
+  give bit-identical outputs. ClockTest and AudioInTest are named correctly but make no sound to
+  check against.
+
+- [GUI] Claude: **a scope** in the standalone window (the extras drawer's Scope, or Scope in the
+  panel's right-click menu), in a window of its own beside the panel. It shows outputs 1/2 (or 3/4)
+  as the emulator renders them, one point a sample at 96 kHz, less the output offset as the audio
+  gets them, and a **probe**: any word of a DSP's X or Y memory, read at every sample. A module's
+  output is the cable cell it writes (X:$00-$3F of the DSP its voice runs on), and the list beside
+  the scope shows the probed DSP's 64 cells live, bright when they moved in the last second, so the
+  cell of the module being designed is a click away; the address can also be typed. Triggered on a
+  rising crossing of any of the three traces, at mid (between its extremes) or at 0, with hysteresis
+  and to a fraction of a sample, so a periodic wave stands still; the time base is 1, 2, 4 or 8
+  periods or 0.01-20 ms/div; the gain is per group (outputs, probe), a power of two that fits or a
+  fixed one; peak, dBFS and the frequency from the crossings are written on it; Freeze holds it. The
+  reading is `g1Lib/g1probe.h` with a hook in `Dsp`: at each sample clock a DSP whose probe has been
+  asked for copies up to three words into a lock-free ring (one writer, the DSP's thread; one
+  reader, the window, 30 times a second), with the block number, common to all the DSPs, so the
+  probe and the outputs line up sample for sample. A DSP nobody probes pays one atomic load a
+  sample; the window turns its probes off when it closes. The plugin's panel has no Scope button
+  (`PanelHost::canScope`). Checked with `g1probetest` (new, in ctest): with SimpleOSC playing, the
+  probe's outputs equal the block callback's in 2000 of 2000 frames; the same run with the probes on
+  and off gives the same outputs, 0 of 48,000 frames differ (serial and threaded DSPs); walking the
+  cells of all four DSPs finds DSP 0 X:$0D, OscA's cell, at r 1.0000 with output 1, 31 samples
+  ahead; the scope on it triggers at 261.62 Hz; 600 ms of emulation took 392 ms with the probes off
+  and 395 ms with them on. The same with the 3.03b-based OS image of G1-Mods (`G1_BOOTMS=5000`, it
+  boots slower). `G1_SNAPSHOTS` now also opens the scope and saves `10-scope.png`.
+
+## 2026-12-14
+
+- [Tools] Claude (local change, not committed): `G1_R1CHECK=poison` in `g1patchtest`. Every return
+  from the OS's sample interrupt hands main level r1 = `$a5a5a5`, as if the audio-rate code had
+  changed it in every sample: control-rate code that keeps a value in r1 across two instructions
+  fails at once, whatever instruction uses it (the counter of `G1_R1CHECK=1` only knows `bra r1`,
+  which the fix for the fault removes, so it went green by itself). Checked with G1-Mods'
+  `tools/r1_gate.py` of the work repo: the image that killed a DSP on a real G1 fails 23 of 40 runs
+  (a patch with no sound among them), the fixed image none; Clavia's own modules in 53 module
+  patches run unchanged under it. Without the variable nothing changes.
+- [Tools] Claude (local change, not committed): `G1_R1CHECK=1` and `G1_CYCLE_STRETCH=<percent>` in
+  `g1patchtest`, which made the bench show a fault only a real G1 had shown. The OS's sample
+  interrupt saves x, y, a, b and r2-r5 on its r6 stack and not r1, and Clavia's audio-rate code
+  changes r1 in about half of all samples (243,074 of 479,048 with SimpleOSC on the stock 3.03b).
+  A control-rate module that keeps a value in r1 across two instructions (`move x1,r1` / `bra r1`)
+  is therefore broken whenever a sample interrupt falls between them. **G1-Emu could not show
+  that**: the JIT takes interrupts between blocks only and a block runs up to its branch, and its
+  instructions are cheaper than the chip's (the cycle table is "no interlocks with previous
+  instructions"), so the control chain ends before the next interrupt. `G1_R1CHECK` (with
+  `G1_JITBLOCK=1`, one instruction a block) counts the sample interrupts, those that return with
+  r1 changed, those that resume exactly at a `bra r1`, and prints where the changed ones resumed.
+  `G1_CYCLE_STRETCH` adds that many percent to every instruction's cycles (`fastForward`), a crude
+  stand-in for the chip and nothing more, which moves where in the control chain the interrupt
+  lands. `Dsp::r1CheckStep`, `Dsp::runUntilImpl`. Checked on a G1-Mods image with a control-rate
+  module that uses r1: at 0 % a patch of it with a speech module plays; from 20 % on one interrupt
+  resumes at its `bra r1` about 80 ms after the patch starts and the output is silent from then on,
+  as on the real G1; the same module with no audio module in the patch, and the audio module with
+  no such control module, give 0 at every stretch.
+
 ## 2026-12-13
 
 - [MIDI] Codex: the Windows MIDI Services backend reworked for the standalone: the system's own API only (no runtime shipped; Windows 11 25H2 or later), one virtual device with the PC Port and the MIDI on separate groups, and all calls to the service on their own thread. Devices picked in Settings still win. The build takes pinned metadata from Microsoft (`cmake/WindowsMidi.cmake`, SHA-256 checked), on in the Windows CI. New `g1run --pc-bridge N` gives a running plugin a system PC Port through its direct link. New `g1midiumptest` and `g1pcbridgetest` pass on Linux; **not run on Windows yet**.

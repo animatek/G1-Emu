@@ -150,7 +150,20 @@ namespace g1app
 			const auto separator = selected.find(": ");
 			const auto type = separator == std::string::npos ? std::string() : selected.substr(0, separator);
 			const auto device = separator == std::string::npos ? selected : selected.substr(separator + 2);
-			m_juceAudio = std::make_unique<JuceAudio>(device, gain, type, m_options.audioInputs);
+			// Each output it opens later (the system's default changed, the named device went or came
+			// back) is an `audio:` line in the log and the status figures' audio.
+			m_juceAudio = std::make_unique<JuceAudio>(device, gain, type, m_options.audioInputs, [this](const std::string& _reason, const std::string& _now)
+			{
+				logEvent("audio: " + _reason + ": " + _now);
+				std::printf("audio: %s: %s\n", _reason.c_str(), _now.c_str());
+				std::fflush(stdout);
+				char line[200];
+				std::snprintf(line, sizeof(line), "%s, %+.0f dB", _now.c_str(), static_cast<double>(m_options.gainDb));
+				std::lock_guard lock(m_statsMutex);
+				m_stats.audio = line;
+			});
+			if(m_juceAudio->valid() && !m_juceAudio->startNote().empty())
+				_log += "audio: " + m_juceAudio->startNote() + "\n";	// the log gets the start's lines (below)
 			if(m_juceAudio->valid())
 				std::snprintf(buf, sizeof(buf), "%s at %u Hz, %zu outputs, %+.0f dB",
 					m_juceAudio->deviceName().c_str(), m_juceAudio->rate(), m_juceAudio->outputs(), static_cast<double>(gainDb));
