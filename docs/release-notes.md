@@ -1,56 +1,51 @@
-# G1-Emu v0.1.0-alpha.32
+# G1-Emu v0.1.0-alpha.33
 
-**Fixes, most of them found by you, and buttons for G1-Mods' randoms.** Load .pch works with big patches again, Stores are safer when
-you close a project, the Micro no longer grows in memory, and a review of the whole code fixed a few
-rare problems before anyone ran into them. Please use it with **Animatek NME 0.29** or later.
+**Much lighter: a fraction of the memory, and a Micro made for many instances.** Also a scope in the
+app, G1-Emu FX in time with your DAW, and fixes for stuck keys and lost Stores.
 
-**Buttons for G1-Mods' randoms and variations.** With the G1-Mods OS built with the panel functions
-(the web builder's step 3), the window has buttons and keys for them: **Random +** (key R) and
-**Random -** (key Z) walk through the active slot's randoms, Random 0 being the patch as it was, and
-**1-4** recall a variation (Ctrl + 1-4 store one). They do what Assign and the navigator keys do on a
-real G1's panel. In the plugin, the variations are saved in the project and come back when it is
-opened again. With Clavia's OS nothing changes.
+**Memory.** At its peak, one G1-Emu now takes:
 
-**Load .pch on the Presets page works with big patches (#95).** A patch of more than one packet
-stalled for 30 s at "Sending the patch to the synth...", with the load at 99 % and dropouts, and the
-synth ended with "Error (1)". The plugin's own loader was blocking itself after the first packet.
-Now it loads at once. Thanks to **Invexis (@GitHubberGeko)**, who found the cause and sent the same
-fix in #96.
+| Model | Before | Now |
+| --- | --- | --- |
+| Micro | 110 MB | 23 MB |
+| Regular | 379 MB | 30 MB |
+| Expanded | 736 MB | 39 MB |
 
-**"Upload rejected (code 6, Unfinished bubble)" when sending from NME (#81).** Also found by
-@GitHubberGeko: when you had just changed slots, NME could send a message in the middle of an upload,
-and the G1 threw it away. That one was in NME, not in G1-Emu: it is fixed in NME's next release.
+Each Micro more in the same project takes about 5 MB (measured on Linux).
 
-**Your Stores are safer.**
-- A Store made just before closing the plugin, or just before a project reloads it, could be lost:
-  the plugin now writes it to the shared memory first.
-- With two instances open, a Store from the one that was behind could put a different patch at that
-  bank position (the one in the slot at that moment). It now writes back exactly what was stored.
+**The Micro is lighter on the CPU.** Its DSP runs on the plugin's own thread: eight Micros take 2.8
+cores instead of 4.6 on a Ryzen 7 5700X. In return, one Micro alone has less headroom.
 
-**The knobs and Knob Follows Patch (#93).** With Knob Follows Patch off, a knob now moves when a MIDI
-CC or the editor changes its parameter, and still stays where it was when you load another patch
-into the slot, as on the hardware.
+**G1-Emu FX is in time.** The sound that goes in now comes out exactly where the latency reported to
+the DAW says. Thanks to **D-StructDNB** (#94).
 
-**The Micro no longer grows in memory.** G1-Emu Micro took about 120 MB more every hour it ran (its
-knobs are read through a part of the chip that kept everything it was sent). It now stays flat.
-From joelanders' gearmulator-md-mm, along with a fix to the DSP's code generator.
+**A scope, in the app** (not in the plugin). Open it from the Extras drawer: the outputs, and up to
+four probes on any module of the patch that is playing. By **zombieFredrik** (#100).
 
-**Rare problems fixed before anyone saw them** (from a review of the whole code):
-- a race between the DSP threads that could, in theory, leave the emulator waiting for ever;
-- G1-Emu FX lost its input when the DAW sent a block bigger than it announced;
-- at very high tempos with very large blocks (offline renders), some MIDI clock ticks were lost;
-- very large audio blocks (32,768 frames) overflowed a buffer.
+**The app follows your system's audio output (Windows and macOS).** Plug in headphones and the sound
+goes there; if the device you chose is not there, it plays on the default one instead of staying
+silent. **If you play audio into the app:** with the system default selected it no longer opens an
+input. Choose your audio interface by name in Settings. The plugins are not affected.
 
-The sound is the same as alpha.31, bit for bit, on the Regular and the Expanded. Your ROM, banks and
+**Fixes**
+- A key could stay down when the DAW stopped or changed its audio settings.
+- MIDI could stop for good if the plugin started late.
+- A Store was lost if the disk failed at that moment: it is now tried again.
+- A Micro no longer starts, silent, with the rack's OS: it says what is wrong.
+- Damaged project data no longer replaces an instance that is playing.
+
+**For people who write modules (G1-Mods).** G1-Emu can now count the DSP's pipeline stalls, so a patch
+runs out of time where it would on a real G1. It is off by default, because it slows some patches
+down; set `G1_STALLS=1` in the environment to turn it on. Also by **zombieFredrik** (#101).
+
+The sound is the same as before, bit for bit, on our ten reference patches. Your ROM, banks and
 settings are kept.
 
 ## Please test
 
-- **Load .pch** with your biggest patches, in the plugin's Presets page.
-- **Two instances** in one project: Store in each, close the project, open it again, and check the
-  banks.
-- **On a Mac with Apple Silicon:** play a project for a few minutes and send patches from NME. Any
-  dropouts? Any upload rejected?
+- **Several instances** in one project, the Micro above all: how many can you play?
+- **G1-Emu FX** on a track: is it in time with the rest?
+- **The app on Windows and macOS:** plug headphones in and out while it plays.
 
 If something breaks up, stays silent or is rejected, attach the log (`%APPDATA%\Animatek\G1-Emu\g1-emu.log`
 on Windows, `~/.local/share/Animatek/G1-Emu/g1-emu.log` on Linux and macOS), with your CPU and DAW.
