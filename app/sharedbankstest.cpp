@@ -19,6 +19,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <random>
 #include <string>
 #include <vector>
@@ -183,6 +185,40 @@ int main()
 		run(first, 8000);
 		const auto s = shared.sync(first.mc().getFlash().data(), true, note);
 		check(s == g1app::SharedBanks::Sync::Written, std::string("the first G1 makes it: ") + syncName(s));
+
+		// A file there that cannot be read is not "no file yet": it holds someone's banks.
+		const auto& flash = first.mc().getFlash().data();
+		const auto put = [](const std::string& _path, const std::string& _text)
+		{
+			std::ofstream(_path, std::ios::binary) << _text;
+		};
+		const auto get = [](const std::string& _path)
+		{
+			std::ifstream f(_path, std::ios::binary);
+			return std::string(std::istreambuf_iterator<char>(f), {});
+		};
+		const auto locked = (dir / "locked.bin").string(), odd = (dir / "odd.bin").string();
+		namespace fs = std::filesystem;
+		const std::string precious(g1::Flash::Size, 'p');
+		put(locked, precious);
+		fs::permissions(locked, fs::perms::none);
+		if(std::ifstream(locked, std::ios::binary))
+			std::printf("     skipped: this user reads a file with no permissions\n");
+		else
+		{
+			g1app::SharedBanks banks;
+			banks.setPath(locked);
+			const auto r = banks.sync(flash, false, note);
+			fs::permissions(locked, fs::perms::owner_all);
+			check(r == g1app::SharedBanks::Sync::Failed && get(locked) == precious, std::string("a memory that cannot be read is not written over: ") + syncName(r));
+		}
+		fs::permissions(locked, fs::perms::owner_all);
+		put(odd, "precious");
+		g1app::SharedBanks banks;
+		banks.setPath(odd);
+		const auto r = banks.sync(flash, false, note);
+		check(r == g1app::SharedBanks::Sync::Written && get(odd + ".damaged") == "precious" && get(odd).size() == flash.size(),
+			std::string("a damaged memory is set aside, not lost: ") + syncName(r));
 	}
 
 	g1app::Engine a(rom, os, dsps), b(rom, os, dsps);

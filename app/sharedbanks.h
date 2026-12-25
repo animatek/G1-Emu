@@ -34,6 +34,9 @@ namespace g1app
 		// The shared memory into _engine (Engine::loadFlash), remembered as the base. False when there
 		// is no file yet or it cannot be used: _engine keeps its flash, and the first sync writes the file.
 		bool loadInto(Engine& _engine);
+		// A file that is there and cannot be read is left alone, and sync() fails until it can be. One of
+		// another size is no flash: sync() sets it aside (.damaged) and writes a new one.
+
 		// The base without loading: what the front end already put in its G1 (the standalone, which
 		// loads the file itself).
 		void adoptBase(const std::vector<uint8_t>& _flash);

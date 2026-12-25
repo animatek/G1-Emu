@@ -28,6 +28,11 @@ silent. **If you play audio into the app:** with the system default selected it 
 input. Choose your audio interface by name in Settings. The plugins are not affected.
 
 **Fixes**
+- **A project saved right after opening it, before the G1 had started or with the audio engine off, could
+  lose its patches.** If you use an earlier version, wait for the sound before saving.
+- A patch could go missing from the project when the G1 was slow to answer.
+- The shared banks are no longer written over when the file cannot be read.
+- A Micro project opened without the Micro OS keeps its own banks.
 - A key could stay down when the DAW stopped or changed its audio settings.
 - MIDI could stop for good if the plugin started late.
 - A Store was lost if the disk failed at that moment: it is now tried again.

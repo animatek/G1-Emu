@@ -20,13 +20,36 @@ namespace g1app
 	{
 		constexpr uint64_t g_ms = g1::g_ucClock / 1000;
 
-		bool readFile(const std::string& _path, std::vector<uint8_t>& _out)
+		enum class Read { Ok, Missing, WrongSize, Failed };
+
+		// Missing only when the system says so: a file that did not open may hold the user's banks.
+		Read readFile(const std::string& _path, std::vector<uint8_t>& _out)
 		{
+			std::error_code ec;
+			const auto status = std::filesystem::status(_path, ec);
+			if(status.type() == std::filesystem::file_type::not_found)
+				return Read::Missing;
+			const auto size = std::filesystem::file_size(_path, ec);
+			if(ec)
+				return Read::Failed;
+			if(size != g1::Flash::Size)
+				return Read::WrongSize;
 			std::ifstream f(_path, std::ios::binary);
 			if(!f)
-				return false;
+				return Read::Failed;
 			_out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-			return _out.size() == g1::Flash::Size;
+			return _out.size() == g1::Flash::Size ? Read::Ok : Read::Failed;
+		}
+
+		// Out of the way, under a name nothing has yet.
+		bool setAside(const std::string& _path)
+		{
+			std::error_code ec;
+			auto to = _path + ".damaged";
+			for(int i = 2; std::filesystem::exists(to, ec); ++i)
+				to = _path + ".damaged-" + std::to_string(i);
+			std::filesystem::rename(_path, to, ec);
+			return !ec;
 		}
 
 		bool writeFile(const std::string& _path, const std::vector<uint8_t>& _data)
@@ -159,7 +182,7 @@ namespace g1app
 		std::vector<uint8_t> file;
 		{
 			FileLock lock(m_path + ".lock");
-			if(!readFile(m_path, file))
+			if(readFile(m_path, file) != Read::Ok)
 			{
 				m_base.clear();
 				return false;
@@ -198,7 +221,18 @@ namespace g1app
 			return Sync::Failed;
 		}
 		std::vector<uint8_t> file;
-		const bool exists = readFile(m_path, file);
+		const auto read = readFile(m_path, file);
+		if(read == Read::Failed)
+		{
+			_note = "the shared memory " + m_path + " is there but could not be read: not written over";
+			return Sync::Failed;
+		}
+		if(read == Read::WrongSize && !setAside(m_path))
+		{
+			_note = "the shared memory " + m_path + " is damaged and could not be set aside: not written over";
+			return Sync::Failed;
+		}
+		const bool exists = read == Read::Ok;
 		if(exists)
 		{
 			const auto theirs = patchArea(file);
@@ -260,7 +294,7 @@ namespace g1app
 		}
 		FileLock lock(m_path + ".lock");
 		std::vector<uint8_t> file;
-		if(!lock.locked() || !readFile(m_path, file))
+		if(!lock.locked() || readFile(m_path, file) != Read::Ok)
 		{
 			_note = "the shared memory " + m_path + " could not be read to store into it";
 			if(_again)

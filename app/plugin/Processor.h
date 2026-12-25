@@ -363,6 +363,7 @@ namespace g1plugin
 		bool m_extrasOpen = false, m_knobDisplays = false, m_knobFollowsPatch = false;
 		Model m_model = Model::Regular;
 		std::string m_microNote;			// m_lifecycle: the Micro's OS in use, or why there is none
+		juce::String m_microFlash;			// the project's Micro banks while m_microFallback: kept for it, as they came
 		bool m_microFallback = false;		// the model is Micro and this instance runs as a Regular for want of its OS
 		bool m_selectedControllers = false;		// MIDI CC Mode on Selected Slots: given to each runner
 		bool m_octaveShift = false;				// Octave Shift On: given to each runner

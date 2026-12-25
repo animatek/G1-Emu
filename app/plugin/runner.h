@@ -39,28 +39,36 @@
 
 namespace g1app
 {
-	// One producer, one consumer, fixed size, and the consumer can look before it takes.
-	template<typename T, size_t N> class SpscQueue
+	// One producer, one consumer, a size fixed when it is made, and the consumer can look before it takes.
+	template<typename T> class SpscQueue
 	{
-		static_assert((N & (N - 1)) == 0, "a power of two");
 	public:
+		explicit SpscQueue(const size_t _atLeast) : m_data(powerOfTwo(_atLeast)), m_mask(m_data.size() - 1) {}
 		bool push(const T& _v)
 		{
 			const auto w = m_write.load(std::memory_order_relaxed);
-			if(w - m_read.load(std::memory_order_acquire) == N)
+			if(w - m_read.load(std::memory_order_acquire) == m_data.size())
 				return false;
-			m_data[w & (N - 1)] = _v;
+			m_data[w & m_mask] = _v;
 			m_write.store(w + 1, std::memory_order_release);
 			return true;
 		}
 		const T* front() const
 		{
 			const auto r = m_read.load(std::memory_order_relaxed);
-			return r == m_write.load(std::memory_order_acquire) ? nullptr : &m_data[r & (N - 1)];
+			return r == m_write.load(std::memory_order_acquire) ? nullptr : &m_data[r & m_mask];
 		}
 		void pop() { m_read.store(m_read.load(std::memory_order_relaxed) + 1, std::memory_order_release); }
 	private:
-		std::array<T, N> m_data{};
+		static size_t powerOfTwo(const size_t _n)
+		{
+			size_t n = 1;
+			while(n < _n)
+				n <<= 1;
+			return n;
+		}
+		std::vector<T> m_data;
+		const size_t m_mask;
 		std::atomic<size_t> m_write{0}, m_read{0};
 	};
 
@@ -156,8 +164,6 @@ namespace g1app
 		void deliver(const Event& _e);
 		struct InputFrame { uint64_t frame = 0; std::array<float, 2> samples{}; };
 		// Host frames, like MIDI events. Missing input is silence, never a held previous sample.
-		using InputQueue = SpscQueue<InputFrame, 32768>;
-		std::unique_ptr<InputQueue> m_inputQueue = std::make_unique<InputQueue>();
 		InputFrame m_previousInput;
 		std::atomic<uint64_t> m_outputOrigin{UINT64_MAX};
 		uint64_t m_outputSamples = 0; // worker thread, preserves alignment across DSP reloads
@@ -175,10 +181,14 @@ namespace g1app
 		const size_t m_maxBlock;
 		const size_t m_ahead;		// how far the worker may run past what the host has taken
 		const size_t m_latency;		// where the events go: ahead plus a guard (runner.cpp)
+		// The host queues a whole block before the worker may take any of it, on top of the latency's
+		// worth still waiting; twice that, for what the worker is behind.
+		static size_t inputFrames(const size_t _latency, const size_t _maxBlock) { return std::max<size_t>(32768, 2 * (_latency + _maxBlock)); }
+		SpscQueue<InputFrame> m_inputQueue;
 		AudioBridge m_bridge;
 		HealthProbe m_health;			// worker thread, and DSP 3's for output()
-		SpscQueue<Event, 1024> m_events;
-		SpscQueue<Event, 1024> m_midiOutQueue;	// the G1's MIDI OUT, by the output frame it came out at
+		SpscQueue<Event> m_events{1024};
+		SpscQueue<Event> m_midiOutQueue{1024};	// the G1's MIDI OUT, by the output frame it came out at
 		MidiOutParser m_midiOutParser;			// worker thread
 		MidiRouting m_midiRouting;		// the worker's: the track's notes, by each slot's octave shift
 		std::atomic<bool> m_selectedControllers{false};	// MIDI CC Mode on Selected Slots (setSelectedControllers)

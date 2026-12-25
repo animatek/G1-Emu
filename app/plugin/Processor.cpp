@@ -543,6 +543,7 @@ namespace g1plugin
 		auto dsps = m_model == Model::Expanded ? g1::g_expandedDsps : g1::g_regularDsps;
 		m_microNote.clear();
 		m_microFallback = false;
+		m_microFlash.clear();
 		if(m_model == Model::Micro)
 		{
 			g1app::HostOptions options;
@@ -1020,13 +1021,17 @@ namespace g1plugin
 			variations = m_pendingVariations ? *m_pendingVariations : g1app::panelvariations::read(m_engine->mc());
 			for(size_t i = 0; i < knobs.size(); ++i)
 				knobs[i] = m_engine->mc().adc(static_cast<uint8_t>(i));
-			if(m_engine->mc().dspCount() == g1::g_microDsps)
+			if(m_engine->mc().dspCount() == g1::g_microDsps || m_microFallback)
 				qspi = qspiToString(m_engine->mc());
 		}
 		auto xml = stateXml();
 		if(qspi.isNotEmpty())
 			xml.setAttribute("qspi", qspi);
-		xml.createNewChildElement("Flash")->addTextElement(packBytes(flash));
+		// Whose banks they are, not always the project's model: a Micro with no Micro OS runs as a rack. The
+		// banks of one hang the other at boot, so the project's own Micro ones go back as they came.
+		const bool keptMicro = m_microFallback && m_microFlash.isNotEmpty();
+		xml.setAttribute("flashModel", keptMicro || m_engineDsps == g1::g_microDsps ? "micro" : "rack");
+		xml.createNewChildElement("Flash")->addTextElement(keptMicro ? m_microFlash : packBytes(flash));
 		xml.createNewChildElement("Knobs")->addTextElement(packBytes(knobs));
 		if(!variations.empty())
 			xml.createNewChildElement("PanelVariations")->addTextElement(packBytes(variations));
@@ -1080,9 +1085,18 @@ namespace g1plugin
 		// brings back what its slots held (below). Its own copy of the banks is used only while there
 		// is no shared memory yet, and then makes it.
 		bool otherOs = false;
+		const bool microFlash = xml->getStringAttribute("flashModel", xml->getStringAttribute("model")) == "micro";
+		const bool otherModel = microFlash != (m_engineDsps == g1::g_microDsps);
+		if(microFlash && m_microFallback)
+			m_microFlash = flashXml->getAllSubText();
 		const bool shared = m_shared.loadInto(_engine);
 		if(shared)
 			m_origin = "the shared memory (" + m_shared.path() + "); the project's slots, knobs and settings";
+		else if(otherModel)
+		{
+			m_origin = "the factory flash: the project's banks are another model's; its slots, knobs and settings";
+			m_flashPending = true;	// as a new instance's (startFromStandalone)
+		}
 		else if( !unpackBytes(flashXml->getAllSubText(), flash) || !_engine.setUserState(flash, error, &otherOs))
 		{
 			// Kept as it came, and handed back as it came: saving the project again must not
@@ -1124,7 +1138,7 @@ namespace g1plugin
 			m_holdAll = true;
 			m_restoreStart = juce::Time::getMillisecondCounter();
 		}
-		if(!shared)
+		if(!shared && !otherModel)
 			m_origin = otherOs ? "this project, saved with another OS: its banks and settings, with the OS in use" : "this project";
 		return true;
 	}
@@ -1218,6 +1232,15 @@ namespace g1plugin
 	void Processor::getStateInformation(juce::MemoryBlock& _dest)
 	{
 		std::lock_guard<std::mutex> lock(m_lifecycle);
+		{
+			// A project handed over by another thread and not taken up yet: that is what this instance holds.
+			std::lock_guard<std::mutex> pendingLock(m_pendingMutex);
+			if(!m_pending.isEmpty())
+			{
+				_dest = m_pending;
+				return;
+			}
+		}
 		if(!m_engine || m_keepProjectState)
 		{
 			_dest = m_haveState ? m_state : settingsOnlyState();
@@ -1260,6 +1283,7 @@ namespace g1plugin
 	// plugin (G1-Emu Micro): nothing switches into or out of it.
 	void Processor::setModel(const Model _m)
 	{
+		handleUpdateNowIfNeeded();	// a project still to be taken up says its own model
 		const auto next = allowed(_m);
 		if(next == m_model)
 			return;
@@ -1315,8 +1339,7 @@ namespace g1plugin
 		juce::MemoryBlock state;
 		{
 			std::lock_guard<std::mutex> lock(m_pendingMutex);
-			state = std::move(m_pending);
-			m_pending.reset();
+			state = m_pending;	// left there until m_state has it, for getStateInformation
 		}
 		if(state.isEmpty())
 			return;
@@ -1327,6 +1350,11 @@ namespace g1plugin
 		suspendProcessing(true);
 		{
 			std::lock_guard<std::mutex> lock(m_lifecycle);
+			{
+				std::lock_guard<std::mutex> pendingLock(m_pendingMutex);
+				if(m_pending == state)	// otherwise a newer one came, with an update of its own
+					m_pending.reset();
+			}
 			m_state = std::move(state);
 			m_haveState = true;
 			if(m_rom.empty())

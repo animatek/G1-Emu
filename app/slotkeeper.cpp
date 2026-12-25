@@ -15,6 +15,7 @@ namespace g1app
 		constexpr uint64_t BootMs = 2500;			// the OS is up and has looked at its flash
 		constexpr uint64_t ReplyMs = 1500;			// a GetPatch section, the RequestPatch ACK
 		constexpr uint64_t UploadAckMs = 4000;		// a packet that makes the OS reload the DSPs is slow
+		constexpr int RequestTries = 3;				// RequestPatches with no answer before giving up
 		constexpr uint64_t FilterTailMs = 300;		// late replies to an abandoned request
 		constexpr uint64_t RetryPauseMs = 1000;		// before a slot's upload goes again
 		constexpr int UploadTries = 3;
@@ -265,7 +266,14 @@ namespace g1app
 	SlotKeeper::Slots SlotKeeper::slots() const
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
-		return m_slots;
+		if(!m_hasRestore)
+			return m_slots;
+		// Not taken up yet (the G1 is booting, or no audio runs and it never will).
+		auto out = m_slots;
+		for(size_t s = 0; s < SlotCount; ++s)
+			if(!m_pendingRestore[s].empty())
+				out[s] = m_pendingRestore[s];
+		return out;
 	}
 
 	void SlotKeeper::restore(const Slots& _slots)
@@ -498,6 +506,7 @@ namespace g1app
 			if(cc == CcAck && slot == m_slot && _m.size() > 6 && _m[5] == 0x36)
 			{
 				m_pid = _m[6];
+				m_requestTries[m_slot] = 0;
 				m_state = State::Fetching;
 				m_step = 0;
 				m_replies.clear();
@@ -646,11 +655,13 @@ namespace g1app
 		case State::Requesting:
 			if(_nowMs >= m_deadline)
 			{
-				// No patch to give: an empty slot (or one the OS will not talk about).
+				// No answer says nothing about the slot (an empty one answers, finishFetch): what was known
+				// of it stays, and it is asked for again a few times.
 				std::lock_guard<std::mutex> lock(m_mutex);
-				if(!m_slots[m_slot].sections.empty())
-					m_revision.fetch_add(1, std::memory_order_relaxed);
-				m_slots[m_slot].sections.clear();
+				if(++m_requestTries[m_slot] < RequestTries)
+					m_dirty[m_slot] = true;
+				else
+					m_requestTries[m_slot] = 0;
 				m_state = State::Idle;
 				m_filterUntil = _nowMs + FilterTailMs;
 			}

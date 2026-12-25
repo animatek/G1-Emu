@@ -56,7 +56,8 @@ namespace g1app
 		void tick(uint64_t _nowMs, std::vector<uint8_t>& _toG1);
 
 		// Any thread. What the slots hold, as far as the keeper knows; restore() sends them to the
-		// G1 once it has booted (empty slots are left alone) and then keeps them as known.
+		// G1 once it has booted (empty slots are left alone) and then keeps them as known. Until then
+		// slots() gives the restore's: a project saved meanwhile must not lose them.
 		Slots slots() const;
 		void restore(const Slots& _slots);
 		// Goes up each time what the keeper holds for a slot changes: the plugin tells its host the
@@ -117,6 +118,7 @@ namespace g1app
 		std::vector<uint8_t> m_storeRx;
 		std::vector<SharedBanks::Store> m_stores;	// m_mutex
 		std::array<int, SlotCount> m_uploadTries{};	// a restore's tries per slot
+		std::array<int, SlotCount> m_requestTries{};	// RequestPatches in a row with no answer, per slot
 		std::array<bool, SlotCount> m_uploadPending{};	// restored slots not yet sent to the G1
 		uint64_t m_lastActivity = 0;	// the editor's last message, or the G1's last change report
 		bool m_editorUploading = false;	// an upload from the editor has begun and not ended

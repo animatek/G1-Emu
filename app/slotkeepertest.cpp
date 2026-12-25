@@ -18,6 +18,9 @@
 //      Mode on Selected Slots the controllers too. With Octave Shift Off the notes are not moved.
 //   7. pack()/unpack() keep the slots as they are.
 //
+// Also: slots() gives the patches of a restore from the moment it is asked for, before the G1 has
+// booted, and a G1 that does not answer in time does not make the keeper forget a patch it knew.
+//
 // Exit code 77 (skipped) without a ROM, 1 on any failure.
 
 #include "engine.h"
@@ -68,6 +71,7 @@ namespace
 
 		uint64_t nowMs() { return engine.mc().ucCycles() / g_ms; }
 
+		bool deaf = false;			// what the G1 says is lost on its way to the keeper
 		uint8_t requestSlot = 1;	// the slot the editor asks for while the keeper uploads
 		// Runs the G1 for _ms, a millisecond at a time, with the keeper on its PC Port.
 		void run(const uint64_t _ms)
@@ -94,6 +98,8 @@ namespace
 				}
 				fromG1.clear();
 				mc.getPcPort().takeTx(fromG1);
+				if(deaf)
+					fromG1.clear();
 				if(keeper)
 				{
 					toEditor.clear();
@@ -239,6 +245,7 @@ int main()
 	g1app::SlotKeeper::Slots saved;
 	saved[0].sections = g_simpleOsc;
 	first.restore(saved);
+	check(first.slots()[0].sections == g_simpleOsc, "a project saved before the G1 has booted keeps the patch it is restoring");
 	bench.keeper = &first;
 	bench.editorOnUpload = true;
 	bench.run(2000);
@@ -263,6 +270,17 @@ int main()
 	const auto got = second.slots();
 	check(samePatch(g_simpleOsc, got[0].sections, why), "slot A comes back as the same patch" + (why.empty() ? std::string() : " (" + why + ")"));
 	check(got[1].empty() && got[2].empty() && got[3].empty(), "slots B-D come back empty");
+	{
+		const auto revision = second.revision();
+		bench.deaf = true;
+		second.reread(0);
+		bench.run(12000);
+		check(second.slots()[0] == got[0] && second.revision() == revision, "a G1 that does not answer in time leaves slot A as it was known");
+		check(second.settled(), "and the keeper gives up asking");
+		bench.deaf = false;
+		second.reread(0);
+		check(bench.runUntilSettled(10000) && samePatch(g_simpleOsc, second.slots()[0].sections, why), "slot A is read again once it answers");
+	}
 
 	// 3. An editor uploads the same patch into slot B, packet by packet on each ACK, through the
 	//    keeper as the runner passes it. The editor must get its ACKs (the keeper hides only its

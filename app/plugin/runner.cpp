@@ -47,7 +47,7 @@ namespace g1app
 		MidiTransport* _pcPort, const int _pcIndex, SlotKeeper* _keeper, SynthSettingsLink* _settings, DirectLink* _link, PresetsLink* _presets)
 		: m_engine(_engine), m_pcPort(_pcPort), m_link(_link), m_pcIndex(_pcIndex), m_keeper(_keeper), m_settings(_settings), m_presets(_presets), m_rate(_rate > 0 ? _rate : 48000.0),
 		  m_maxBlock(std::max<size_t>(_maxBlock, 1)), m_ahead(aheadFor(m_rate, m_maxBlock)),
-		  m_latency(m_ahead + guardFor(m_rate)),
+		  m_latency(m_ahead + guardFor(m_rate)), m_inputQueue(inputFrames(m_latency, m_maxBlock)),
 		  // A switch to offline may need both a full block of late frames to skip
 		  // and the next block to render. Those must fit at the same time.
 		  m_bridge(std::pow(10.0f, _gainDb / 20.0f), std::max<size_t>(1 << 15, m_latency + m_ahead))
@@ -127,14 +127,14 @@ namespace g1app
 		if(time < 0)
 			return;
 		const auto whole = static_cast<uint64_t>(std::floor(time));
-		while(const auto* input = m_inputQueue->front())
+		while(const auto* input = m_inputQueue.front())
 		{
 			if(input->frame > whole)
 				break;
 			m_previousInput = *input;
-			m_inputQueue->pop();
+			m_inputQueue.pop();
 		}
-		const auto* next = m_inputQueue->front();
+		const auto* next = m_inputQueue.front();
 		int32_t* values[] = {&_l, &_r};
 		for(size_t c = 0; c < 2; ++c)
 		{
@@ -236,7 +236,7 @@ namespace g1app
 							input.samples[c] = AudioBridge::cleanInput(_ins[c][done + i]);
 					// If the worker is stopped long enough to fill this bounded queue, drop the
 					// new frame. Its timestamp leaves a silence gap, rather than delaying later audio.
-					m_inputQueue->push(input);
+					m_inputQueue.push(input);
 				}
 			}
 

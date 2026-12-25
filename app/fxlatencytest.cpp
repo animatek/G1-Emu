@@ -19,7 +19,7 @@
 int main(const int _argc, char** _argv)
 {
 	const std::string mode = _argc > 1 ? _argv[1] : "offline";
-	if(mode != "offline" && mode != "realtime" && mode != "underrun" && mode != "reload" && mode != "restore" && mode != "aliased")
+	if(mode != "offline" && mode != "realtime" && mode != "underrun" && mode != "reload" && mode != "restore" && mode != "aliased" && mode != "huge")
 		return 1;
 	g1app::HostOptions options;
 	options.load(g1app::defaultSettingsPath());
@@ -38,7 +38,7 @@ int main(const int _argc, char** _argv)
 	int failed = 0;
 	const std::vector<unsigned> rates = mode == "offline" ? std::vector<unsigned>{44100, 48000, 96000} : std::vector<unsigned>{48000};
 	const std::vector<unsigned> blocks = mode == "offline" ? std::vector<unsigned>{64, 256, 512, 0}
-		: mode == "realtime" ? std::vector<unsigned>{512, 0} : std::vector<unsigned>{512};
+		: mode == "realtime" ? std::vector<unsigned>{512, 0} : mode == "huge" ? std::vector<unsigned>{65536} : std::vector<unsigned>{512};
 	for(const auto rate : rates)
 		for(const auto block : blocks)
 		{
@@ -86,8 +86,9 @@ int main(const int _argc, char** _argv)
 			std::atomic<bool> restoring{false};
 			runner.watchRestore(&restoring);
 			const bool recovery = mode == "underrun" || mode == "reload" || mode == "restore";
-			const std::vector<size_t> pulses = recovery ? std::vector<size_t>{rate, 4 * rate} : std::vector<size_t>{2 * rate};
-			const size_t total = pulses.back() + rate;
+			const std::vector<size_t> pulses = recovery ? std::vector<size_t>{rate, 4 * rate}
+				: mode == "huge" ? std::vector<size_t>{60000, 190000, 320000} : std::vector<size_t>{2 * rate};	// huge: past the first 32768 frames of a block, and further apart than the latency
+			const size_t total = pulses.back() + rate + 2 * block;
 			std::vector<float> input(total), output(total), other(total);
 			// A short burst avoids interpolation obscuring a single sample.
 			for(const auto pulse : pulses)
