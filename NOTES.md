@@ -638,7 +638,7 @@ The core counts an instruction's cycles from the DSP56300 Family Manual's Table 
 heading says "no interlocks with previous instructions". The chip adds cycles when an instruction
 needs what an earlier one has not finished writing. G1-Emu now counts them
 (`cmake/dsp56300/pipelinestalls.h`, used by the JIT through four patches in `cmake/Dsp56300.cmake`),
-so a DSP runs out of time here where it does on a G1. **On by default; `G1_STALLS=0` counts the
+so a DSP runs out of time here where it does on a G1. **Off by default since 2026-12-25 (speed, below); `G1_STALLS=1` turns it on. The figures here are with it on; `G1_STALLS=0` counts the
 table alone**, as every version before did, and then the generated code and every output are what
 they were (the cycle profile of a run is the same lines as the build before the change).
 
@@ -736,6 +736,11 @@ are 835.3 and 944.3: the same verdict, so this case does not settle that rule.
 
 Speed, best of five on an M4 Max with other work running, × real time: SimpleOSC 5.89 before, 5.84 with
 `G1_STALLS=0`, 5.76 with the stalls; BellsMorph 6.54, 6.51, 6.45; the organ patch 5.68, 5.64, 5.52.
+
+On x86-64 (Ryzen 7 5700X, Linux, DSPs on threads, median of four runs each) the ten patches of
+`tools/bench` go from +1 to -16 % with the stalls on, median -0.8 %: WavetableSynth 5.44 to 4.58 times
+real time, WavetablePad 5.38 to 4.69, DungeonDub 5.38 to 5.00, FM303 5.47 to 5.16, the other six
+within 1.2 %. WavetableSynth with `G1_THREADS=0` loses nothing; why is not known. Hence off by default.
 
 `g1stalltest` (ctest) runs the manual's examples and 300 random sequences, each with the stalls off
 and on, as one block, as blocks of 1, 2 and 3 and linked: the difference is what the manual says and

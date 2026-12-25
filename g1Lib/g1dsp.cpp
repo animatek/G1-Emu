@@ -116,14 +116,13 @@ namespace g1
 		config.trackVolatilePMemory = std::getenv("G1_VOLATILE_P") != nullptr;
 		// The pipeline's interlocks, the cycles the chip adds to the manual's instruction table when
 		// an instruction needs what an earlier one has not finished writing (cmake/dsp56300/
-		// pipelinestalls.h): a DSP runs out of time here where it does on a G1. G1_STALLS=0 counts
-		// the table alone, as every version before did, to reproduce an older measurement.
+		// pipelinestalls.h): a DSP runs out of time here where it does on a G1. Off unless
+		// G1_STALLS=1: Clavia's modules never wait, and it slows some patches down by up to 16 % on
+		// x86-64 with the DSPs on threads. It is for patches with third-party modules (G1-Mods).
 		// G1_STALL_LUA=0 takes LUA out of the instructions whose destination Rn/Nn makes the next
 		// address wait, the one rule the manual states only by listing LUA among the moves.
 		if(const char* v = std::getenv("G1_STALLS"))
 			config.pipelineStalls = std::atoi(v) != 0;
-		else
-			config.pipelineStalls = true;
 		if(const char* v = std::getenv("G1_STALL_LUA"))
 			dsp56k::stalls::luaWrites() = std::atoi(v) != 0;
 		m_dsp.getJit().setConfig(config);
