@@ -135,7 +135,8 @@ namespace g1app
 				std::array<float, Outs> f;
 				for(size_t c = 0; c < Outs; ++c)
 					f[c] = std::clamp(static_cast<float>(m_prevOut[c] + (cur[c] - m_prevOut[c]) * m_outPos), -1.0f, 1.0f);
-				m_out.push(f);	// full: the emulator is ahead of the card; dropped
+				if(!m_out.push(f))
+					m_droppedOut.fetch_add(1, std::memory_order_relaxed);
 				m_produced.store(m_produced.load(std::memory_order_relaxed) + 1, std::memory_order_release);
 				m_outPos += step;
 			}
@@ -193,23 +194,30 @@ namespace g1app
 		// Frames produced at the device rate since this bridge was made (emulator thread).
 		uint64_t produced() const { return m_produced.load(std::memory_order_acquire); }
 		size_t queued() const { return m_out.available(); }
+		// Audio consumer's source position, including skipped/dropped frames. Unlike produced()
+		// minus queued(), this does not take two snapshots while the producer is advancing.
+		uint64_t sourcePosition() const { return m_takenOut + m_droppedOut.load(std::memory_order_acquire); }
 
 		// Up to _frames frames into _outs from _offset on; returns how many there were. The rest is
 		// left untouched (audio thread).
 		size_t pull(float* const* _outs, const size_t _numOuts, const size_t _offset, const size_t _frames)
 		{
-			return m_out.read(_frames, [&](size_t k, const auto& f)
+			const auto k = m_out.read(_frames, [&](size_t i, const auto& f)
 			{
 				for(size_t c = 0; c < _numOuts && c < Outs; ++c)
 					if(_outs[c])
-						_outs[c][_offset + k] = f[c];
+						_outs[c][_offset + i] = f[c];
 			});
+			m_takenOut += k;
+			return k;
 		}
 
 		// Throws away up to _frames frames; returns how many (audio thread).
 		size_t skip(const size_t _frames)
 		{
-			return m_out.skip(_frames);
+			const auto skipped = m_out.skip(_frames);
+			m_takenOut += skipped;
+			return skipped;
 		}
 
 		// The L/R inputs, for pullInput() to hand to DSP 0 (audio thread).
@@ -222,7 +230,6 @@ namespace g1app
 			});
 		}
 
-	private:
 		// Sanitize before interpolation: NaN survives clamp, and even finite extremes can
 		// overflow the subtraction. Neither may reach the float-to-integer DSP input.
 		static float cleanInput(const float _v)
@@ -241,7 +248,10 @@ namespace g1app
 			return _v;
 		}
 
+	private:
 		std::atomic<uint64_t> m_produced{0};
+		std::atomic<uint64_t> m_droppedOut{0};
+		uint64_t m_takenOut = 0; // audio consumer only (pull/skip/sourcePosition)
 		std::atomic<float> m_gain;
 		FrameRing<Outs> m_out;
 		FrameRing<Ins> m_in;

@@ -34,6 +34,7 @@ namespace g1
 	class Dsp
 	{
 	public:
+		static constexpr uint32_t CyclesPerFrame = 864; // 82.944 MHz / 96 kHz
 		Dsp(mc68k::Hdi08& _hdiUc, uint32_t _index);
 
 		dsp56k::DSP& dsp() { return m_dsp; }
@@ -96,6 +97,8 @@ namespace g1
 		// Delivered in flushAudio.
 		using BlockCallback = std::function<void(int32_t, int32_t, int32_t, int32_t)>;
 		void setBlockCallback(BlockCallback _cb) { m_blockCallback = std::move(_cb); }
+		uint64_t outputFrame() const { return m_outputFrame; } // valid inside BlockCallback
+		uint64_t inputFrame() const { return m_nextIrqd / CyclesPerFrame - 1; } // valid inside InputProvider
 
 		// Audio inputs (L, R), signed 24-bit: requested once per block (96 kHz), on this DSP's
 		// thread. Only the first DSP of the chain uses them: it is the one that receives the codec.
@@ -200,7 +203,8 @@ namespace g1
 		BlockCallback m_blockCallback;
 		InputProvider m_inputProvider;
 		std::array<int32_t, 2> m_input{};
-		using BlockFrame = std::array<dsp56k::TWord, 4>;
+		struct BlockFrame : std::array<dsp56k::TWord, 4> { uint64_t frame = 0; };
+		uint64_t m_outputFrame = 0;
 		std::vector<BlockFrame> m_blocks;	// pending flushAudio
 		struct StagedFrame { uint32_t slots; std::array<dsp56k::TWord, 4> v; };
 		std::array<std::vector<StagedFrame>, 2> m_staged;	// per ESSI, pending flushAudio
