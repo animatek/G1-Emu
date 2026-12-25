@@ -632,6 +632,118 @@ The fork-era items below are kept for the history; the ones upstream covers are 
   idle-port test counts frames in a callback that never blocks, so without the fix it fails
   instead of hanging.
 
+### Pipeline stalls (2026-12-16)
+
+The core counts an instruction's cycles from the DSP56300 Family Manual's Table A-1, whose own
+heading says "no interlocks with previous instructions". The chip adds cycles when an instruction
+needs what an earlier one has not finished writing. G1-Emu now counts them
+(`cmake/dsp56300/pipelinestalls.h`, used by the JIT through four patches in `cmake/Dsp56300.cmake`),
+so a DSP runs out of time here where it does on a G1. **On by default; `G1_STALLS=0` counts the
+table alone**, as every version before did, and then the generated code and every output are what
+they were (the cycle profile of a run is the same lines as the build before the change).
+
+The rules, each with where the manual states it (Rev. 2.0):
+
+| Rule | Manual | Written by | Needed by | Cycles |
+| --- | --- | --- | --- | --- |
+| Arithmetic stall | 3.6.1, fig. 3-11, A.2.3 | a Data ALU instruction's destination A or B (every instruction of tables 12-4 and 12-5 that names one; not CMP, CMPM, CMPU, TST, ANDI, ORI) | the next instruction, if a move reads that accumulator or a part of it, or BCHG/BCLR/BSET/BTST works on it | +1 |
+| Transfer stall | 3.6.2.1, fig. 3-13, A.2.3 | a move's destination A, B or a part of one | the next instruction, if a move reads that accumulator or a part of it | +1 |
+| Logic and move | 3.6.2.1, the note | AND, OR, EOR, NOT, LSL, LSR, ROL, ROR with a parallel move into the low or extension part of the same accumulator (`or x1,a y1,a0`) | the instruction itself | +1 |
+| Status stall | 3.6.2, fig. 3-12, A.2.3 | a Data ALU instruction; a move that reads the whole of A or B (the limiter sets S and L) | a move from SR, BCHG/BCLR/BSET/BTST on SR within two cycles; a two-word bit test and branch on SR (JCLR, BSCLR...) within one | +2 / +1 |
+| Address generation interlock | A.2.4, fig. A-1, examples A-1 and A-2 | a move's destination Rn, Nn or Mn | a move that forms an address from Rn within three clock cycles | +3 / +2 / +1 |
+| Conditional transfer interlock | A.2.4 | a Tcc that transfers an address register (S2,D2) | the next instruction, if R0-R7 is its source operand S | +1 |
+
+"A move" is the manual's Move group (table 12-8): MOVE with every parallel move, MOVEC, MOVEM, MOVEP,
+LUA, LRA, VSL and the address register update. How the sentences were read, where they leave room:
+
+- **Clock cycles, not instructions**, for the address interlock, as the manual says ("only clock
+  cycles are counted", example A-2): the distance runs from the writing instruction's last cycle to
+  the first cycle of the one that needs the address, and the cycles an instruction has waited count
+  for the next. After `lua (r3+$19),r2 / move x:(r2)+,x0 / move x:(r2),a` the first move waits three
+  and the second none.
+- **Interlocks on one instruction overlap**: the longest is charged, not the sum (`move #$40,r0 /
+  abs a / move a,x:(r0)+` waits two, the accumulator's cycle inside them). The manual does not say;
+  in a pipeline a held instruction waits for both at once.
+- **LUA and LRA count as moves that write Rn/Nn** (they are in the Move group), three cycles like any
+  other. The manual has no LUA in its examples and Clavia's code never forms an address within four
+  cycles of one, so nothing confirms it. `G1_STALL_LUA=0` leaves them out.
+- **The conditional transfer interlock is read narrowly**: the sentence says "a Tcc instruction",
+  here it is a Tcc that transfers an address register. Clavia's code follows `tgt y1,a` with
+  `move r2,b` in five places and has no other interlock anywhere; read as written, the rule would
+  add those five cycles to Clavia's modules.
+
+Left out, with why:
+
+- An instruction that is not a move and forms an address from Rn (BSET on `x:(r0)`, JCLR on memory,
+  DO/REP from memory, JMP/JSR `(r0)`, and BRA/BSR/Bcc Rn, which add Rn to the PC: `move a1,r1` then
+  `bra r1` waits nothing here), and a bit test and branch or DO/REP on an accumulator: the manual
+  names the move portion and, for the arithmetic stall, BSET. Clavia's code has none of these
+  forms, so nothing says how the chip treats them.
+- A.2.6.3, one cycle when a conditional branch is not taken: stated, but it is a program-flow delay
+  the JIT would have to count on the path not taken. At most 2.5 a sample in a full Clavia patch
+  (BellsMorph, 3.8 to 6.5 cycles idle per DSP), 7.5 to 9 in the organ patch below.
+- A.2.6.1/2 (a JMP or RTI to the last two words of a DO loop, +1/+2), A.2.6.4 (an interrupt aborting
+  a long decode), A.2.6.5/6 (a one-instruction or zero-count DO, a zero-count REP): boundary cases
+  the manual itself calls unusual. A.2.1/2 (external bus and fetch) and A.2.5 (stack extension) do
+  not apply: the G1's DSPs run from internal memory with the extension off.
+
+**How it is counted.** A JIT block's instructions always run together, so what they wait for each
+other is known when the block is compiled and goes into its cycle count, per instruction. What a
+block's first instructions wait for the block before is not: each block stores what the pipeline has
+pending at its end (`DSP::m_stallState`, one word, a constant when nothing was pending at its start),
+and a block that starts with something pending that matters to it (a mask found by trying each
+resource) calls `pipelineStallEnter`, which steps its instructions through the model from that
+state. Exact for any block layout, one instruction per block and linked blocks included. A REP adds
+what its instruction waits for itself in every further round. The idle-loop skip compares the
+pending state too. The interpreter gets the same model (it counts cycles only in a build without the
+JIT, which G1-Emu does not run: compiled, not run). The cycle profile (`G1_CYCPROF`) steps the model
+itself for every block and counts a block the JIT charged differently as an error; with the stalls
+on, its lines gain `waited=` (and `waited_cycles=` in the total), the cycles waited at that PC, part
+of `cycles=`.
+
+**Clavia's code has none.** The 125 code sections of OS 3.03's 105 module types (5,566
+instructions, read from the OS's type table in RAM) wait 0 cycles by these rules. It is built that
+way: 3,197 Data ALU instructions write A or B and none is followed by a move of it, 973 are moved
+by the instruction after the next, 401 of those with a NOP put between; of 140 places where a move
+loads an address register that a later move addresses through, 63 wait exactly three cycles and
+none fewer (one as two instructions of three cycles: Clavia counted cycles too). Run, a full patch
+confirms it: BellsMorph on OS 3.03b, eight voices, DSPs 0, 1 and 3 busy 857 to 860 of 864 cycles a
+sample, 0 cycles waited in 150 M instructions on each. The declared cycles in the type table are Table A-1's sums (one less
+in 86 of 103 sections without a branch). What the OS itself waits is one cycle, once, in a DSP's
+start-up code (`move #>$155,a` / `movep a,x:<<$ffffac`). That one cycle shifts where that DSP
+stands against the others for the rest of the run: of 54 patches for Clavia's modules out of a
+Key's banks, 41 give the same WAV bytes with the stalls on and off and 13 do not (no DSP losing a
+sample clock either way; the one of the 13 looked into waits nothing after that cycle, on any DSP).
+`SimpleOSC.pch` is the same bytes.
+
+**Code written without that care waits a lot**, and this is what the count is for. Checked on the
+one case where a real G1 and G1-Emu were known to differ (a G1-Mods patch of six Organ voices and
+a Rotary, all on DSP 0: clean on a Key at five voices and noisy at six, where G1-Emu played both
+clean), two seconds, cycles per sample of 864:
+
+| voices | table alone | waited | with the stalls | G1-Emu now | the Key |
+| --- | --- | --- | --- | --- | --- |
+| 5 | 718.1 | 135.2 (111.2 in waits of one cycle, 24.0 in waits of three) | 853.3, 10.7 idle | no sample clock lost, the WAV the same bytes as without stalls | clean |
+| 6 | 811.3 | 154.0 (at the counts of the run without stalls) | 965.3: 101 too many | DSP 0 loses 24,516 sample clocks | noisy |
+
+A DSP that is out of time does here what its interrupt pin does: a sample clock that arrives while
+the last one is still waiting to be serviced is lost (`overruns=` in the bench and the health line),
+the DSP computes that many fewer samples and its link repeats words. At six voices the patch plays
+11 % slow, 2.0 semitones flat (the 130.8 Hz line at 116.3 Hz), with 30 dB more between 5 and
+20 kHz (-75.7 to -45.8 dB of the total). Whether the Key is flat as well as noisy has not been
+listened for; if it is in tune, the count is too high there. Without LUA as a writer the two rows
+are 835.3 and 944.3: the same verdict, so this case does not settle that rule.
+
+Speed, best of five on an M4 Max with other work running, × real time: SimpleOSC 5.89 before, 5.84 with
+`G1_STALLS=0`, 5.76 with the stalls; BellsMorph 6.54, 6.51, 6.45; the organ patch 5.68, 5.64, 5.52.
+
+`g1stalltest` (ctest) runs the manual's examples and 300 random sequences, each with the stalls off
+and on, as one block, as blocks of 1, 2 and 3 and linked: the difference is what the manual says and
+what the model stepped alone gives. `dspstalls` (hex words on stdin, like `dspdis`) lists what a
+piece of straight-line code waits and why. Known and not touched: the core charges a long absolute
+or long immediate move three cycles where Table A-1 gives two (`docs/performance-plan.md`, "tried
+and rejected").
+
 ### When the JIT cannot generate a block (issue #17)
 
 When asmjit cannot take a block (out of JIT memory, typically, with several plugin instances of

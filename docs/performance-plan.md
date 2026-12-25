@@ -133,6 +133,12 @@ versions. `CYCPROF_MNEMONIC` totals are also cycle-sorted. `CYCPROF_FORM` identi
 halves of parallel instructions and the core table tuple; these form totals are inclusive,
 so must not be summed. `tools/cycprof.py` resolves their numeric IDs to core enum names.
 
+With the pipeline's stalls counted (the default since 2026-12-16; `NOTES.md`, "Pipeline stalls"),
+`CYCPROF_PC` rows gain `waited=` and the total `waited_cycles=`: the cycles waited at that PC, part
+of its `cycles=`, while `cpi=` stays the table's. The profiler steps the stall model itself for
+every block, from the state the DSP was in, and counts a block the JIT charged differently as an
+error. `G1_STALLS=0` gives the rows as they were.
+
 Vectors are observed separately from the instruction following the peripheral checkpoint.
 REP bodies are expanded from their measured emulated cycle delta and body cost, not the
 core instruction counter (which currently overcounts by one per REP). The summary reports

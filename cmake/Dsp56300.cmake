@@ -10,6 +10,10 @@ foreach(source IN LISTS g1_dsp_files)
 	configure_file("${source}" "${g1_dsp_prepare}/${name}" COPYONLY)
 endforeach()
 
+# G1-Emu's own file among the core's: the pipeline's interlocks (see "Pipeline stalls" below)
+configure_file("${CMAKE_CURRENT_LIST_DIR}/dsp56300/pipelinestalls.h" "${g1_dsp_prepare}/pipelinestalls.h" COPYONLY)
+list(APPEND g1_dsp_files "${CMAKE_CURRENT_LIST_DIR}/dsp56300/pipelinestalls.h")
+
 function(g1_dsp_replace name before after)
 	set(path "${g1_dsp_prepare}/${name}")
 	file(READ "${path}" contents)
@@ -313,6 +317,253 @@ g1_dsp_replace(jitblockchain.cpp
 g1_dsp_replace(jitblockchain.cpp
 	"\t\t\t\tnew (&_ptr[i]) JitCacheEntry();\n\t\t});"
 	"\t\t\t\tnew (&_ptr[i]) JitCacheEntry();\n\t\t}, 8192);")
+
+# Pipeline stalls. The core counts an instruction's cycles from the manual's Table A-1, which
+# assumes "no interlocks with previous instructions". The chip adds cycles when an instruction needs
+# what an earlier one has not finished writing (DSP56300 Family Manual, 3.6 and A.2.3/A.2.4): an
+# accumulator read by a move right after the Data ALU or a move wrote it (+1), SR read within two
+# cycles of a Data ALU instruction (+2/+1), an address formed from Rn within three cycles of a move
+# to Rn, Nn or Mn (+3/+2/+1), R0-R7 as a source right after a Tcc (+1). Clavia's code and the
+# modules written for the G1 are full of them (ABS A / MOVE A,Y0): a patch the OS has filled to its
+# budget needs ~20 % more cycles on the chip than the table says, and a real G1 runs out of time
+# where G1-Emu did not. The rules and the model are in pipelinestalls.h (G1-Emu's file, copied in
+# above). JitConfig::pipelineStalls turns them on; off, the generated code is what it was.
+g1_dsp_replace(jitconfig.h
+	"\t\tbool memoryWritesCallCpp = false;\n"
+	"\t\tbool memoryWritesCallCpp = false;\n\n\t\t// G1-Emu: count the pipeline's interlocks (pipelinestalls.h), cycles that Table A-1 leaves out\n\t\tbool pipelineStalls = false;\n")
+
+# What is pending when a JIT block ends, for the next one (pipelinestalls.h, pack()).
+g1_dsp_replace(dsp.h
+	"\t\tuint64_t\t\t\t\t\t\tm_cycles = 0;\n"
+	"\t\tuint64_t\t\t\t\t\t\tm_cycles = 0;\n\t\tuint32_t\t\t\t\t\t\tm_stallState = 0;\t\t\t\t// G1-Emu: the pipeline's interlocks pending between two blocks\n")
+g1_dsp_replace(dsp.h
+	"\t\tconst uint64_t&\t\tgetCycles\t\t\t\t\t() const\t{ return m_cycles; }\n"
+	"\t\tconst uint64_t&\t\tgetCycles\t\t\t\t\t() const\t{ return m_cycles; }\n\t\tconst uint32_t&\t\tgetPipelineStallState\t\t() const\t{ return m_stallState; }\t// G1-Emu\n\t\tvoid\t\t\t\tsetPipelineStallState\t\t(const uint32_t _state)\t{ m_stallState = _state; }\n\t\tuint32_t\t\t\tgetOpcodeCyclesStalled\t\t(TWord _pc);\n")
+g1_dsp_replace(dsp.cpp
+	"\t\tm_cycles = 0;\n"
+	"\t\tm_cycles = 0;\n\t\tm_stallState = 0;\n")
+
+# The JIT. A block's instructions always run together, so what they wait for each other is known
+# when the block is compiled and goes into its cycle count, per instruction. What the block's first
+# instructions wait for the block before it is not: each block leaves the state of the pipeline at
+# its end (a constant, when nothing was pending at its start), and a block that starts with
+# something pending that matters to it calls pipelineStallEnter, which runs its instructions through
+# the model with that state. Exact for any block size, one instruction per block included.
+g1_dsp_replace(jitblockruntimedata.h
+	[=[#include "jitblockinfo.h"]=]
+	[=[#include "jitblockinfo.h"
+#include "pipelinestalls.h"]=])
+g1_dsp_replace(jitblockruntimedata.h
+	[=[		TWord& getEncodedCycleCount() { return m_encodedCycles; }]=]
+	[=[		TWord& getEncodedCycleCount() { return m_encodedCycles; }
+
+		// G1-Emu: the block's instructions as the pipeline sees them. The generated code holds its address
+		stalls::Block& stallBlock() { return m_stallBlock; }
+		stalls::Block m_stallBlock;]=])
+g1_dsp_replace(jitblock.cpp
+	[=[#include "opcodecycles.h"]=]
+	[=[#include "opcodecycles.h"
+#include "pipelinestalls.h"]=])
+g1_dsp_replace(jitblock.cpp
+	[=[	bool JitBlock::emit(JitBlockRuntimeData& _rt, JitBlockChain* _chain, const TWord _pc,]=]
+	[=[	namespace
+	{
+		// G1-Emu: a block starts while an interlock that matters to it is pending
+		void pipelineStallEnter(DSP* _dsp, const stalls::Block* _block)
+		{
+			auto state = _dsp->getPipelineStallState();
+			const auto wait = stalls::enter(*_block, state);
+			_dsp->setPipelineStallState(state);
+			_dsp->fastForward(0, wait);
+		}
+
+		// G1-Emu: the block's instructions for the pipeline model, what they wait for each other added
+		// to their cycles, and the code at the block's start that hands the pipeline's state on.
+		// _opCycles has one entry per instruction as getInfo counts them: a REP with the instruction
+		// it repeats is one.
+		void emitPipelineStalls(JitBlock& _block, stalls::Block& _stalls, std::vector<TWord>& _opCycles, const TWord _pc, const TWord _memSize)
+		{
+			auto& dsp = _block.dsp();
+			const auto& opcodes = dsp.opcodes();
+			const auto bridged = dsp.memory().getBridgedMemoryAddress();
+
+			_stalls.clear();
+			std::vector<uint32_t> unitOf;
+			std::vector<uint32_t> tableCycles;
+
+			auto add = [&](const TWord _opPc, const uint32_t _unit, bool& _isRep)
+			{
+				TWord opA, opB;
+				dsp.memory().getOpcode(_opPc, opA, opB);
+				Instruction instA, instB;
+				opcodes.getInstructionTypes(opA, instA, instB);
+				const auto cycles = calcCycles(instA, instB, _opPc, opA, bridged, 1);
+				_stalls.ops.push_back(stalls::classify(instA, instB, opA, cycles));
+				unitOf.push_back(_unit);
+				tableCycles.push_back(cycles);
+				_isRep = (Opcodes::getFlags(instA, instB) & (OpFlagRepDynamic | OpFlagRepImmediate)) != 0;
+				return Opcodes::getOpcodeLength(opA, instA, instB);
+			};
+
+			uint32_t unit = 0;
+			for(TWord words = 0; words < _memSize; ++unit)
+			{
+				bool isRep = false, ignored = false;
+				words += add(_pc + words, unit, isRep);
+				// The repeated instruction once, as getInfo counts it. Its further rounds are added by
+				// JitOps::rep_exec; they change nothing here, the REP's own cycles outlast every interlock.
+				if(isRep)
+					words += add(_pc + words, unit, ignored);
+			}
+			assert(unit == _opCycles.size());
+
+			std::vector<uint8_t> waits;
+			stalls::analyze(_stalls, &waits);
+			for(size_t i = 0; i < waits.size() && unitOf[i] < _opCycles.size(); ++i)
+				_opCycles[unitOf[i]] += waits[i] + _stalls.ops[i].cycles - std::min<uint32_t>(_stalls.ops[i].cycles, tableCycles[i]);
+
+			auto& a = _block.asm_();
+			const auto statePtr = _block.dspRegPool().makeDspPtr(&dsp.getPipelineStallState(), sizeof(uint32_t));
+			const auto done = a.newLabel();
+
+			if(_stalls.sensitive)
+			{
+				const auto insensitive = a.newLabel();
+				{
+					const RegGP state(_block);
+					const RegGP mask(_block);
+					a.mov(r32(state), statePtr);
+					a.mov(r32(mask), asmjit::Imm(_stalls.sensitive));
+					a.and_(r32(state), r32(mask));
+					a.test_(r32(state));
+					a.jz(insensitive);
+				}
+				{
+					const FuncArg r0(_block, 0);
+					const FuncArg r1(_block, 1);
+					_block.mem().makeDspPtr(r0);
+					a.mov(r64(r1), asmjit::Imm(reinterpret_cast<uint64_t>(&_stalls)));
+					_block.stack().call(asmjit::func_as_ptr(&pipelineStallEnter));
+				}
+				a.jmp(done);
+				a.bind(insensitive);
+			}
+			{
+				const RegGP exit(_block);
+				a.mov(r32(exit), asmjit::Imm(_stalls.exitState));
+				a.mov(statePtr, r32(exit));
+			}
+			a.bind(done);
+		}
+	}
+
+	bool JitBlock::emit(JitBlockRuntimeData& _rt, JitBlockChain* _chain, const TWord _pc,]=])
+g1_dsp_replace(jitblock.cpp
+	[=[		getInfo(info, dsp(), _pc, m_config, _cache, _volatileP, _loopStarts, _loopEnds, &m_opCycles);
+]=]
+	[=[		getInfo(info, dsp(), _pc, m_config, _cache, _volatileP, _loopStarts, _loopEnds, &m_opCycles);
+
+		if(m_config.pipelineStalls)
+			emitPipelineStalls(*this, _rt.stallBlock(), m_opCycles, _pc, info.memSize);	// G1-Emu
+]=])
+
+# A REP runs its instruction again right behind itself: an instruction that waits for what it
+# wrote itself (a move reading the accumulator its ALU operation writes, a pointer loaded through
+# itself) waits in every round after the first.
+g1_dsp_replace(jitops.cpp
+	[=[#include "opcodecycles.h"]=]
+	[=[#include "opcodecycles.h"
+#include "pipelinestalls.h"]=])
+g1_dsp_replace(jitops.cpp
+	[=[	uint32_t JitOps::calcCycles(const TWord _pc) const
+	{]=]
+	[=[	namespace
+	{
+		// G1-Emu: the cycles the instruction at _pc adds to Table A-1's in each further round of a REP
+		uint32_t pipelineRepeatStall(JitBlock& _block, const TWord _pc)
+		{
+			if(!_block.getConfig().pipelineStalls)
+				return 0;
+			TWord opA, opB;
+			_block.dsp().memory().getOpcode(_pc, opA, opB);
+			Instruction instA, instB;
+			_block.dsp().opcodes().getInstructionTypes(opA, instA, instB);
+			const auto cycles = dsp56k::calcCycles(instA, instB, _pc, opA, _block.dsp().memory().getBridgedMemoryAddress(), 1);
+			const auto op = stalls::classify(instA, instB, opA, cycles);
+			return stalls::repeatStall(op) + op.cycles - std::min<uint32_t>(op.cycles, cycles);
+		}
+	}
+
+	uint32_t JitOps::calcCycles(const TWord _pc) const
+	{]=])
+g1_dsp_replace(jitops.cpp
+	[=[		const auto repBodyCycles = calcCycles(pc);]=]
+	[=[		const auto repBodyCycles = calcCycles(pc) + pipelineRepeatStall(m_block, pc);]=])
+
+# The interpreter counts cycles only in a build without the JIT (g_useJIT is a constant), one
+# instruction at a time: the same model, stepped as it goes.
+g1_dsp_replace(dsp.cpp
+	[=[#include "opcodecycles.h"]=]
+	[=[#include "opcodecycles.h"
+#include "pipelinestalls.h"]=])
+g1_dsp_replace(dsp.cpp
+	[=[				m_cycles += getOpcodeCycles(currentOp);]=]
+	[=[				m_cycles += getOpcodeCyclesStalled(currentOp);]=])
+g1_dsp_replace(dsp.cpp
+	[=[			m_cycles += getOpcodeCycles(pcCurrentInstruction);
+
+		++m_instructions;
+
+		traceOp();
+
+		// __________________]=]
+	[=[			m_cycles += getOpcodeCyclesStalled(pcCurrentInstruction);
+
+		++m_instructions;
+
+		traceOp();
+
+		// __________________]=])
+g1_dsp_replace(dsp.cpp
+	[=[			m_cycles += getOpcodeCycles(pcCurrentInstruction);
+
+		++m_instructions;
+
+		traceOp();
+
+		pcCurrentInstruction = reg.pc.var;]=]
+	[=[			m_cycles += getOpcodeCyclesStalled(pcCurrentInstruction);
+
+		++m_instructions;
+
+		traceOp();
+
+		pcCurrentInstruction = reg.pc.var;]=])
+g1_dsp_replace(dsp.cpp
+	[=[				m_cycles += getOpcodeCycles(repeatedOpPC);]=]
+	[=[				m_cycles += getOpcodeCyclesStalled(repeatedOpPC);]=])
+g1_dsp_replace(dsp.cpp
+	[=[	uint8_t DSP::getOpcodeCycles(const TWord _pc)
+	{]=]
+	[=[	// G1-Emu: Table A-1's cycles plus what the instruction waits for the ones before it
+	uint32_t DSP::getOpcodeCyclesStalled(const TWord _pc)
+	{
+		const uint32_t cycles = getOpcodeCycles(_pc);
+		if(!m_jit.getConfig().pipelineStalls)
+			return cycles;
+		TWord opA, opB;
+		mem.getOpcode(_pc, opA, opB);
+		Instruction instA, instB;
+		m_opcodes.getInstructionTypes(opA, instA, instB);
+		const auto op = stalls::classify(instA, instB, opA, cycles);
+		auto state = stalls::unpack(m_stallState);
+		const auto wait = stalls::step(state, op);
+		m_stallState = stalls::pack(state);
+		return wait + op.cycles;
+	}
+
+	uint8_t DSP::getOpcodeCycles(const TWord _pc)
+	{]=])
 
 foreach(source IN LISTS g1_dsp_files)
 	get_filename_component(name "${source}" NAME)

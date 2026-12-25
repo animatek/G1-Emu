@@ -193,6 +193,7 @@ the four outputs and the links between DSPs; it also has probes for the panel (s
 | `g1Lib/g1thread.*` | Precise sleeps (Windows' `sleep_for` takes 15.6 ms) and keeping the emulator's threads out of EcoQoS (#63, #65). |
 | `g1Lib/g1knobs.h` | What each panel knob is assigned to (module, parameter, names, value), read from the OS's tables. |
 | `cmake/Dsp56300.cmake` | DSP core fixes, applied to a build copy of upstream's DSP56300 core (`G1_DSP56300_DIR`, default `~/src/dsp56300-upstream`; the 68k core still comes from `GEARMULATOR_DIR`): the ESSI clock keeping time in busy patches and never serving the link receivers (`Dsp::writeLinkRing` fills their ring), DMA and interrupt fixes, `x:aa` cycles, and a JIT failure that returns instead of recursing (#17). `tools/overlaycheck.py` says which patches apply to a given core tree. |
+| `cmake/dsp56300/pipelinestalls.h` | The DSP56300's pipeline interlocks (the manual's arithmetic, transfer and status stalls and the address register interlocks), the cycles its instruction table leaves out: G1-Emu's own file, copied beside the core's build copy, used by the JIT through `cmake/Dsp56300.cmake`. On by default; `G1_STALLS=0` counts the table alone. `g1stalltest` (ctest) runs the manual's examples; `dspstalls` says what a piece of code waits. See `NOTES.md`, "Pipeline stalls". |
 | `cmake/Mc68k.cmake` | 68331 fixes, applied to build copies: the timer (GPT) prescaler and compares that match once (#22) in `gpt.cpp`, and the QSPI leak the Micro hit in `qsm.cpp`. |
 | `app/engine.*` | `Engine`: the G1 with nothing around it (ROM in, factory OS in the flash), and its user state as a difference against the factory flash, which never carries the OS. |
 | `app/hostlog.*`, `app/diaglog.*` | The shared log file; the `system:` line and the `health` line (output and link peaks, link misses) written a moment after MIDI comes in (#65). |
@@ -216,6 +217,7 @@ the four outputs and the links between DSPs; it also has probes for the panel (s
 | `tools/vst3check/` | `g1vst3check`: loads the built `.vst3` through JUCE's VST3 host, two instances at once, and checks sound, state, editor, that each PC Port answers NME's greeting on its own port, the knobs as parameters and the host's program.; `--fx dir` checks G1-Emu FX's input through AudioIn. |
 | `tools/reaper/` | `bench.ps1`: the installed VST3 in REAPER on Windows, end to end (a patch uploaded over the direct link, played, the project reopened and played again), with APPDATA in a work directory so the real memory is never touched. |
 | `tools/dspdis.cpp` | DSP56300 disassembler (hex words on stdin). |
+| `tools/dspstalls.cpp` | The same input, read as straight-line code: each instruction's cycles and the cycles it waits in the pipeline, and why. |
 | `tools/jitdiff.cpp` | Runs DSP instructions on the JIT and on the interpreter (or as one block against one per block) from random states and prints what differs. |
 
 **The plan and the pending ideas are in `ROADMAP.md`.**
