@@ -7,6 +7,8 @@ Older entries cite their commit by hand.
 
 ## 2026-12-26
 
+- [Build] Claude: **G1-Emu can be built inside another project on Windows**: `WindowsMidi.cmake` was looked for in the outer
+  project's folder (AG1TEK, whose Windows build stopped at the configure step).
 - [Core] Claude: **the G1 can start with no ROM, from Clavia's OS update alone** (issue #16, asked for by Javier for AG1TEK).
   `g1Lib/g1bootrom.h` is a small boot ROM of our own, and `Engine` uses it when it is given an empty ROM. The window, the
   plugins and `g1run` do not offer it yet. On the Micro it records the same as with the ROM; on the rack, the same level with
