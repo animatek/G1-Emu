@@ -31,7 +31,8 @@ namespace g1app
 		// The flash below this is the installed OS; the patch storage starts here.
 		static constexpr size_t OsBytes = 0x70000;
 
-		// _rom must be a rack ROM that g1::checkRom accepts (inspectRom in romfinder.h). The flash
+		// _rom must be a rack ROM that g1::checkRom accepts (inspectRom in romfinder.h), or empty to
+		// start from the OS image alone, with g1::makeBootRom(); then _os must be good. The flash
 		// starts with the factory OS installed and nothing else, as after an update.
 		// _os, if given, is the OS image to install instead of the ROM's factory OS (HostOptions::os:
 		// Clavia's 3.03b update, which the hardware runs). An image that cannot be one is ignored.

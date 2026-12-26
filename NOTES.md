@@ -79,6 +79,26 @@ answers NME and gives nothing but its DC offset. Those writes tell them apart: o
 `move.b #8` and `move.b #4` to the same byte, a few instructions apart (`$10BAF2` in the factory OS,
 `$10BB12` in 3.03b and in G1-Mods' builds), and `readMicroOs` (`app/osimage.cpp`) refuses it.
 
+## Starting without the ROM (2026-12-26, issue #16)
+
+`g1Lib/g1bootrom.h` builds a boot ROM of our own: vectors, a copy of the OS from the flash
+(`$300020`, length at `+8`) to RAM, `jmp $100000`, and the model byte at `$7FF`. With it, Clavia's
+OS update is the only file needed. `Engine` uses it when it is given an empty ROM.
+
+- **The OS reads nothing from the ROM but the model byte.** With the unused part full of `$5A`
+  instead of `$FF` the audio is the same, sample by sample (`g1bootromtest`); and Clavia's `$0`-`$7FF`
+  with the rest of the ROM erased gives the same recordings as the whole ROM.
+- **Micro: the same machine.** Clavia's loader takes 196,918 cycles more (9.4 ms). With a wait of
+  that length added to ours, the ten patches of `tools/bench/patches.txt` record byte for byte the
+  same. Without it only the phase of what runs free changes.
+- **Rack: the same level, not the same bytes.** With the wait, 6 of the 10 are identical; the other
+  four (BellsMorph, WavetablePad, WavetableSynth, WindowLicker) are not. Clavia's loader also sends a
+  small program to the last DSP (`$200018`) before the OS starts, which on the Micro is not there,
+  and ours does not, as that code is Clavia's. That this explains the four is likely, not proven.
+- The loader also writes SYNCR, the chip selects and the QSM pins. The emulator does not need them.
+- Without the ROM there is no update utility, no factory test and no factory OS.
+- The window, the G1-Emu plugins and `g1run` still ask for the ROM; AG1TEK does not.
+
 ## Micro Modular in G1-Emu
 
 (2026-10-26, issue #82.) `G1_MODEL=micro` builds one DSP (`g1::g_microDsps`) and, with

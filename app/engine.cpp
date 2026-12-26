@@ -1,5 +1,7 @@
 #include "engine.h"
 
+#include "g1Lib/g1bootrom.h"
+
 #include <algorithm>
 #include <mutex>
 
@@ -57,7 +59,7 @@ namespace g1app
 		}
 	}
 
-	Engine::Engine(const std::vector<uint8_t>& _rom, const std::vector<uint8_t>& _os, const uint32_t _dspCount, const bool _threaded) : m_mc(std::make_unique<g1::Microcontroller>(_rom, _dspCount, _threaded))
+	Engine::Engine(const std::vector<uint8_t>& _rom, const std::vector<uint8_t>& _os, const uint32_t _dspCount, const bool _threaded) : m_mc(std::make_unique<g1::Microcontroller>(_rom.empty() ? g1::makeBootRom() : _rom, _dspCount, _threaded))
 	{
 		m_customOs = !_os.empty() && m_mc->installOsInFlash(_os);
 		if(!m_customOs)

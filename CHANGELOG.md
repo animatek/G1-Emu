@@ -5,6 +5,15 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-26
+
+- [Core] Claude: **the G1 can start with no ROM, from Clavia's OS update alone** (issue #16, asked for by Javier for AG1TEK).
+  `g1Lib/g1bootrom.h` is a small boot ROM of our own, and `Engine` uses it when it is given an empty ROM. The window, the
+  plugins and `g1run` do not offer it yet. On the Micro it records the same as with the ROM; on the rack, the same level with
+  another phase in some patches (`NOTES.md`, "Starting without the ROM").
+  - Checked on Linux: `g1bootromtest` (new) on both models; `g1storetest`, `g1slotkeepertest`, `g1flashkeeptest` and
+    `g1synthsettingstest` with our boot ROM; ten patches recorded with and without the ROM. Not run on Windows or macOS.
+
 ## 2026-12-25
 
 - [Plugin] Claude: **five faults a Codex review found, fixed before alpha.33.** The first four were already in alpha.32.

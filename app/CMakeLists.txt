@@ -85,6 +85,14 @@ target_link_libraries(g1uploadgaptest PRIVATE g1Core)
 add_test(NAME g1uploadgaptest COMMAND g1uploadgaptest)
 set_tests_properties(g1uploadgaptest PROPERTIES TIMEOUT 600 LABELS g1 SKIP_RETURN_CODE 77)
 
+# The G1 started from the OS image alone, with our own boot ROM (issue #16).
+add_executable(g1bootromtest bootromtest.cpp)
+target_link_libraries(g1bootromtest PRIVATE g1Core)
+add_test(NAME g1bootromtest COMMAND g1bootromtest)
+add_test(NAME g1bootromtest-micro COMMAND g1bootromtest)
+set_tests_properties(g1bootromtest-micro PROPERTIES ENVIRONMENT G1_MODEL=micro)
+set_tests_properties(g1bootromtest g1bootromtest-micro PROPERTIES TIMEOUT 300 LABELS g1 SKIP_RETURN_CODE 77)
+
 # A patch stored into a bank survives the plugin's state (2026-11-03).
 add_executable(g1storetest storetest.cpp)
 target_link_libraries(g1storetest PRIVATE g1Core)
