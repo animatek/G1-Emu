@@ -56,10 +56,17 @@ target_link_libraries(g1Midi PUBLIC 68kEmu)
 include(cmake/Dsp56300.cmake)
 include(cmake/Mc68k.cmake)
 
+# Animatek NME, next to this repo: ../Animatek-NME, or ../Nomad2026, its old name (on the maintainer's
+# Linux a link to the first, which Windows does not follow).
+set(G1_NME_DEFAULT_DIR "${CMAKE_SOURCE_DIR}/../Animatek-NME")
+if(NOT EXISTS "${G1_NME_DEFAULT_DIR}/CMakeLists.txt")
+	set(G1_NME_DEFAULT_DIR "${CMAKE_SOURCE_DIR}/../Nomad2026")
+endif()
+
 # JUCE, for the window (app/gui) and the test bench (tools/patchtest). By default the one in
-# Animatek NME next to this repo (../Nomad2026/JUCE); G1_JUCE_DIR to use another. Without JUCE
+# Animatek NME next to this repo; G1_JUCE_DIR to use another. Without JUCE
 # only the console and the tools are built.
-set(G1_JUCE_DIR "${CMAKE_SOURCE_DIR}/../Nomad2026/JUCE" CACHE PATH "JUCE tree")
+set(G1_JUCE_DIR "${G1_NME_DEFAULT_DIR}/JUCE" CACHE PATH "JUCE tree")
 set(G1_HAVE_JUCE OFF)
 if(EXISTS "${G1_JUCE_DIR}/CMakeLists.txt")
 	add_subdirectory(${G1_JUCE_DIR} ${CMAKE_BINARY_DIR}/juce EXCLUDE_FROM_ALL)

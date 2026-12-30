@@ -1,8 +1,8 @@
 # g1patchtest: headless test bench. It loads a .pch with NME's own code (the one the editor uses
 # to upload it), uploads it to the emulated G1 packet by packet like NME, plays a note and
-# measures the output. Only built if NME is next to this repo (../Nomad2026): the emulator does
+# measures the output. Only built if NME is next to this repo (../Animatek-NME, or ../Nomad2026): the emulator does
 # not depend on NME.
-set(NME_DIR "${CMAKE_SOURCE_DIR}/../Nomad2026" CACHE PATH "Animatek NME tree")
+set(NME_DIR "${G1_NME_DEFAULT_DIR}" CACHE PATH "Animatek NME tree")
 if(EXISTS "${NME_DIR}/source/midi/OsUpdate.cpp")
 	set(NME_HAS_OSUPDATE ON)
 else()
