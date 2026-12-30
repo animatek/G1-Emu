@@ -369,6 +369,17 @@ namespace g1app
 			const uint64_t target = racing ? UINT64_MAX : m_consumed.load(std::memory_order_acquire) + m_ahead + skew;
 			uint64_t produced = m_bridge.produced();
 
+			// Whoever waits for the engine goes first. The mutex gives no turns: with no rest between slices
+			// (racing, or a machine that cannot keep up) this thread took it back each time before the host's
+			// main thread woke up, for seconds, or for good when that thread was the one to end the race.
+			for(uint32_t i = 0; m_engineWaiters.load() > 0; ++i)
+			{
+				if(i < 200)
+					std::this_thread::yield();
+				else
+					g1::preciseSleep(std::chrono::microseconds(50));
+			}
+
 			// The events whose frame has come. An event is queued for consumed + latency + offset,
 			// and the worker never gets past consumed + ahead plus one sync, which is less: so no
 			// event is ever behind the emulator, and each one reaches the G1 at the first sync at

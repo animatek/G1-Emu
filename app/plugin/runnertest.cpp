@@ -14,6 +14,7 @@
 //      identical, bit for bit.
 //      Before them, a worker that starts late: the MIDI queued meanwhile must still arrive. And a
 //      note-off in the last block before the host stops: no key may stay down in the next run.
+//      And the engine's lock, taken by the host's main thread while the worker races: in time.
 //   3. with --realtime: blocks of 256 frames paced by the wall clock, as an audio callback would
 //      be called, counting dropouts.
 //   4. with --burst K: blocks of 512 called as a prefetch thread calls them (ASIO-Guard in Cubase
@@ -38,6 +39,7 @@
 
 #include "g1Lib/g1thread.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -212,6 +214,38 @@ namespace
 			r.pacingOk = runner.waits() == r.waits && !block.waited;
 		}
 		return r;
+	}
+
+	// While a project goes back in the worker races, with no rest between slices, and it is the host's
+	// main thread that ends the race. If the host asks for the state then, that thread waits for the
+	// engine: it must get its turn, or neither ever goes on and the host hangs. The longest wait, in
+	// seconds; after 10 the race is ended from here, so a failure does not hang the test.
+	double longestLockWhileRacing(const Setup& _s)
+	{
+		auto engine = makeEngine(_s);
+		g1app::Runner runner(*engine, g_rate, 256, 36.0f);
+		std::atomic<bool> restoring{true}, done{false};
+		runner.watchRestore(&restoring);
+		double longest = 0;
+		std::thread host([&]
+		{
+			for(int i = 0; i < 200 && longest < 1.0; ++i)
+			{
+				const auto t = std::chrono::steady_clock::now();
+				{
+					auto lock = runner.lockEngine();
+				}
+				longest = std::max(longest, std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count());
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			done = true;
+		});
+		const auto start = std::chrono::steady_clock::now();
+		while(!done && std::chrono::steady_clock::now() - start < std::chrono::seconds(10))
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		restoring = false;
+		host.join();
+		return longest;
 	}
 
 	// A worker that starts late: the host takes blocks that are not there, more than the worker may
@@ -492,6 +526,16 @@ int main(int _argc, char** _argv)
 	{
 		std::puts("FAIL: MIDI queued before the worker caught up never arrived");
 		failed = 1;
+	}
+
+	if(const auto longest = longestLockWhileRacing(setup); true)
+	{
+		std::printf("state while racing:        the engine's lock took %.1f ms at most\n", 1000 * longest);
+		if(longest > 0.25)
+		{
+			std::puts("FAIL: the host's main thread did not get the engine while a project went back in");
+			failed = 1;
+		}
 	}
 
 	if(!lastNoteOff(setup))

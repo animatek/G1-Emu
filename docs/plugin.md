@@ -50,6 +50,9 @@ clap-juce-extensions; `clap-validator` passes it. The design is
   one exception: a block called early, by the runner's own measure of the host's pace, waits for the
   worker for at most what it is early by (`G1_PLUGIN_WAIT=0` turns it off; `g1runnertest --burst K`
   simulates it). At a sound card's pace it never waits.
+- **The engine's lock:** other threads read the G1 through `Runner::lockEngine()`, which the worker lets in before
+  its next slice. A plain mutex gives no turns, and while a project goes back in the worker never rests: the
+  host's main thread waited for good, and the DAW froze (`g1runnertest`, "state while racing").
 - **State:** `Engine::userState()` (runs of bytes differing from the factory flash, with a hash of
   the factory flash, which only names the OS: a state saved under another OS still loads its banks
   and settings, with the OS in use, #25), gzip + base64 in XML, plus the 256 ADC values, the
