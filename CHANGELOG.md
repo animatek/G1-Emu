@@ -5,6 +5,10 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-30
+
+- [Repo] Claude, requested by Javier: **`CLAUDE.md` cut from 22 KB to 9 KB**, since every agent session loads it whole. The plugin's internals moved to `docs/plugin.md` and the file table to `docs/source-map.md`, word for word; the short version keeps the rules that must not break. Checked that no line was lost.
+
 ## 2026-12-25
 
 - [Plugin] Claude: **five faults a Codex review found, fixed before alpha.33.** The first four were already in alpha.32.
