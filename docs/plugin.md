@@ -27,7 +27,10 @@ instance numbers and the PC Port names.
 many at once); every rack instance runs its DSPs on threads. Serial for the second and later ones was tried
 and dropped (2026-10-26): it halves the CPU with the default patch, but real patches need more than
 a core serially and a second instance alone dropped out in Bitwig. `Engine` still takes `_threaded`;
-`G1_THREADS=0/1` overrides it.
+`G1_THREADS=0/1` overrides it. **With two or more Regulars in the process**, each worker keeps two of its
+four DSP threads asleep while it holds its margin, and runs on all four for 2 s once half of it is gone
+(`Microcontroller::setDspThreads`; `G1_DSP_THREADS` fixes the number). Two fixed threads are not enough: the
+top speed drops 40 %, and two Expandeds dropped out, so an Expanded always keeps its four.
 The host's transport reaches the G1 as MIDI clock (`app/plugin/hostclock.h`, #20): Start or Song
 Position + Continue, $F8 at 24 per beat and Stop, merged in frame order with the track's MIDI,
 whose own clock bytes are dropped while the host gives a transport. It moves the G1 only with its

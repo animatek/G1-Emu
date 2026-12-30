@@ -155,6 +155,10 @@ namespace g1
 		// A real-time front end calls setIdle(true) before it sleeps (it is ahead of the clock) and
 		// setIdle(false) when it resumes: meanwhile the DSP threads sleep instead of spinning.
 		void setIdle(bool _idle) { m_idle.store(_idle, std::memory_order_relaxed); }
+		// How many of the DSP threads run (1 to all of them, the default), from any thread and at any
+		// time: the DSPs are shared out among them and the other threads sleep. The output is the same.
+		// G1_DSP_THREADS fixes the number, and this does nothing.
+		void setDspThreads(uint32_t _count);
 		struct BenchStats
 		{
 			uint64_t cpuBusyNs = 0, cpuWaitingNs = 0;
@@ -252,7 +256,10 @@ namespace g1
 		// everything serially, with the same catch-up points, so its output is the reference.
 		void workerLoop(uint32_t _worker);
 		bool m_threaded = true;
-		uint32_t m_workerCount = 0;		// thread w runs DSPs w, w + m_workerCount...
+		uint32_t m_workerCount = 0;		// the threads there are
+		std::atomic<uint32_t> m_activeWorkers{0};	// those that run: thread w has DSPs w, w + m_activeWorkers...
+		bool m_fixedWorkers = false;	// G1_DSP_THREADS
+		std::condition_variable m_parked;	// the threads that do not run, with m_wakeMutex
 		std::vector<std::thread> m_workers;
 		// The CPU may take an unclaimed job while its worker is busy with another DSP.
 		std::array<DspJob, g_maxDsps> m_jobs;

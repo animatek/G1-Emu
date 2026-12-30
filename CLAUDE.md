@@ -61,7 +61,8 @@ ALSA; `G1_AUDIO=no` disables audio. Also: `G1_GAIN_DB` (default +36 dB, which un
 the OS puts on the master volume); `G1_THREADS=0` runs the DSPs serially; `G1_MODEL=expanded` (or `model = expanded` in the settings
 file, the plugin's Settings and project) builds the Expanded, eight DSPs in one chain with the
 outputs from DSP 7 (`Microcontroller::outputDsp()`; the tools and tests take `G1_MODEL` too); the
-DSPs run on four threads whatever the model (`G1_DSP_THREADS`), two each on an Expanded; `G1_RECORD=seconds`
+DSPs run on four threads whatever the model (`G1_DSP_THREADS`), two each on an Expanded (several
+Regulars in one DAW: `docs/plugin.md`); `G1_RECORD=seconds`
 records a 4-channel WAV. The memory map, the loader and the findings are in `NOTES.md`. The
 template is Gearmulator's Nord Lead 2X emulation (`source/nord/n2x`).
 

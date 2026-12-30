@@ -6,3 +6,4 @@ What changes for the people who use G1-Emu, newest first. 2026, in full detail, 
 ## Unreleased
 
 - A DAW no longer freezes, now and then, when it opens a project with G1-Emu in it.
+- Several G1-Emus in one DAW take less CPU: on an 8-core Windows PC, two take about 30 % less and three about 20 to 25 % less.

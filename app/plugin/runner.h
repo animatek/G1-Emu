@@ -220,6 +220,7 @@ namespace g1app
 		std::mutex m_engineMutex;
 		std::atomic<uint32_t> m_engineWaiters{0};	// threads in lockEngine(), not in yet
 		std::thread m_thread;
+		bool m_spareThreads = false;	// a Regular on threads: two DSP threads may do (run())
 		std::atomic<bool> m_quit{false};
 
 		std::mutex m_statsMutex;
