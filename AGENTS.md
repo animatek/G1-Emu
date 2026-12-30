@@ -11,8 +11,7 @@ Hard rules:
 - ROMs never go into Git nor into a release (`Roms/` is ignored).
 - Do not modify `~/src/gearmulator-md-mm` nor `~/src/dsp56300-upstream` (third-party clones,
   GPLv3): they are linked from here. Core fixes go in `cmake/Dsp56300.cmake` / `cmake/Mc68k.cmake`.
-- **Every change that goes into the repo gets its line in `CHANGELOG.md`, in the same commit.**
-  No exceptions. Newest first, with who did it, what changes and the real verification; mark
-  "local change, not committed" if there is no commit yet.
+- **Changelog:** one sentence per change a user would notice, in the same commit; the why and the checks go in the
+  commit message (`CLAUDE.md`, "Changelog rule").
 - In the maintainer's workspace, one line in the shared log when the work is finished (in Spanish):
   `cambios apuntar "G1-Emu" "<what changed, verification, commit>" -a <agent>`. Never edit that file by hand.

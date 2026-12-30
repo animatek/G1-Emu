@@ -36,8 +36,8 @@ G1-Emu is pre-alpha and there is plenty to do. Everything in the repo is in Engl
 ## Changes
 
 - One topic per pull request, with a clear description of what changes and how you checked it.
-- **Every change gets its line in `CHANGELOG.md`, in the same commit**: newest first, under the
-  date, saying what changes and how it was verified.
+- **A change users would notice gets one sentence in `CHANGELOG.md`, in the same commit**: newest first,
+  under the date. How you verified it goes in the pull request and the commit message.
 - Keep the style of the surrounding code; comments explain the why, and hardware findings go to
   `NOTES.md`.
 - Do not modify the Gearmulator clone: core fixes go into `cmake/Dsp56300.cmake`, which patches a

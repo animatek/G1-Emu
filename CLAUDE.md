@@ -131,11 +131,10 @@ starts as soon as it has one; the console prints where to put it. `G1_ROM` overr
 
 ## Changelog rule
 
-**Every change that goes into the repo gets its line in `CHANGELOG.md`, in the same commit.** No
-exceptions: code, documentation, tools, small fixes. Newest first, under the date, with who did
-it, what changes and how it was verified. No hash needed: the entry lands in the same commit as the
-change. Anything left uncommitted is marked "local change, not committed". The repo is public: the
-changelog is what people read.
+Every change a user would notice gets **one sentence** in `CHANGELOG.md` (two at most), in the same commit: what changes
+for them, with the issue number and credit to outside contributors. No function names, no test reports, no "Claude" nor
+"requested by": the why, how it was checked and what is still untested go in the commit message. Documentation, tests and
+internal cleanup get no entry. Everything before 2027 is in `docs/CHANGELOG-2026.md`.
 
 In the maintainer's workspace, also one line in the shared log when the work is finished (in Spanish):
 `cambios apuntar "G1-Emu" "<what changed, verification, commit>" -a <agent>`. Never edit
