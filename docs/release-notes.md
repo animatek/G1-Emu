@@ -1,56 +1,29 @@
-# G1-Emu v0.1.0-alpha.33
+# G1-Emu v0.1.0-alpha.34
 
-**Much lighter: a fraction of the memory, and a Micro made for many instances.** Also a scope in the
-app, G1-Emu FX in time with your DAW, and fixes for stuck keys and lost Stores.
+**Editors no longer lose answers, and several G1-Emus in one project take less CPU.**
 
-**Memory.** At its peak, one G1-Emu now takes:
+**Patch uploads from an editor.** Now and then an upload to the plugin went unanswered and the next one
+failed with "Unfinished bubble" (code 6). The plugin was keeping answers that were for the editor, and
+asking the synth for something at the same moment as the editor. Both are fixed (#81).
 
-| Model | Before | Now |
-| --- | --- | --- |
-| Micro | 110 MB | 23 MB |
-| Regular | 379 MB | 30 MB |
-| Expanded | 736 MB | 39 MB |
-
-Each Micro more in the same project takes about 5 MB (measured on Linux).
-
-**The Micro is lighter on the CPU.** Its DSP runs on the plugin's own thread: eight Micros take 2.8
-cores instead of 4.6 on a Ryzen 7 5700X. In return, one Micro alone has less headroom.
-
-**G1-Emu FX is in time.** The sound that goes in now comes out exactly where the latency reported to
-the DAW says. Thanks to **D-StructDNB** (#94).
-
-**A scope, in the app** (not in the plugin). Open it from the Extras drawer: the outputs, and up to
-four probes on any module of the patch that is playing. By **zombieFredrik** (#100).
-
-**The app follows your system's audio output (Windows and macOS).** Plug in headphones and the sound
-goes there; if the device you chose is not there, it plays on the default one instead of staying
-silent. **If you play audio into the app:** with the system default selected it no longer opens an
-input. Choose your audio interface by name in Settings. The plugins are not affected.
+**Less CPU**
+- Light patches gain the most: on a Ryzen 7 5700X, the Micro takes between 15 and 20 % less, and the
+  Regular between 4 and 12 %.
+- Several in one DAW: on an 8-core Windows PC, two take about 30 % less, and three about 20 to 25 % less.
 
 **Fixes**
-- **A project saved right after opening it, before the G1 had started or with the audio engine off, could
-  lose its patches.** If you use an earlier version, wait for the sound before saving.
-- A patch could go missing from the project when the G1 was slow to answer.
-- The shared banks are no longer written over when the file cannot be read.
-- A Micro project opened without the Micro OS keeps its own banks.
-- A key could stay down when the DAW stopped or changed its audio settings.
-- MIDI could stop for good if the plugin started late.
-- A Store was lost if the disk failed at that moment: it is now tried again.
-- A Micro no longer starts, silent, with the rack's OS: it says what is wrong.
-- Damaged project data no longer replaces an instance that is playing.
+- A DAW no longer freezes, now and then, when it opens a project with G1-Emu in it.
+- Uploading a patch from the Presets page while an editor is connected no longer spoils the upload.
+- Linux and macOS: an editor opened from the plugin could keep the plugin's port after the plugin was
+  closed, and then say that the synth does not answer.
 
-**For people who write modules (G1-Mods).** G1-Emu can now count the DSP's pipeline stalls, so a patch
-runs out of time where it would on a real G1. It is off by default, because it slows some patches
-down; set `G1_STALLS=1` in the environment to turn it on. Also by **zombieFredrik** (#101).
-
-The sound is the same as before, bit for bit, on our ten reference patches. Your ROM, banks and
-settings are kept.
+Your ROM, banks and settings are kept.
 
 ## Please test
 
-- **Several instances** in one project, the Micro above all: how many can you play?
-- **G1-Emu FX** on a track: is it in time with the rest?
-- **The app on Windows and macOS:** plug headphones in and out while it plays.
+- **An editor and the plugin together:** open many patches in a row. Does one ever fail?
+- **The app with an editor:** the same fix is in it, but it has had less testing than the plugin.
+- **Several instances** in one project: how many can you play?
 
 If something breaks up, stays silent or is rejected, attach the log (`%APPDATA%\Animatek\G1-Emu\g1-emu.log`
 on Windows, `~/.local/share/Animatek/G1-Emu/g1-emu.log` on Linux and macOS), with your CPU and DAW.
