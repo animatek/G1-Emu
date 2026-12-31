@@ -118,6 +118,7 @@ namespace g1app
 		bool m_pidFresh = false;
 		uint64_t m_deadline = 0;
 		uint64_t m_filterUntil = 0;		// replies to the link are hidden from the editor until then
+		bool m_ackOwed = false;			// the OS has still to ACK the link's own write: that ACK is not the editor's
 		uint64_t m_lastActivity = 0;	// the editor's last message
 		std::atomic<uint64_t> m_rereadMs{0};
 		uint64_t m_lastRead = 0;		// when the link last asked for them

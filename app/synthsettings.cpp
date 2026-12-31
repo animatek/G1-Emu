@@ -154,6 +154,7 @@ namespace g1app
 		m_known = false;
 		m_pidFresh = false;
 		m_state = State::Idle;
+		m_ackOwed = false;
 		m_greeted = false;
 		m_pid = 0;
 		m_deadline = m_filterUntil = m_lastActivity = m_lastRead = 0;
@@ -204,6 +205,8 @@ namespace g1app
 				return;
 			}
 			const bool hide = hides(ccOf(_m), _nowMs);	// before the reply moves the state on
+			if(hide && ccOf(_m) == CcAck)
+				m_ackOwed = false;
 			takeReply(_m, _nowMs);
 			if(hide)
 				traceMsg("<-", _nowMs, _m);
@@ -213,10 +216,12 @@ namespace g1app
 	}
 
 	// The answers to the link's own requests, while one is open or shortly after: not the editor's.
+	// The OS ACKs each of its writes once, and its reads never: any other ACK is the editor's. With
+	// all of them hidden, an upload begun by a read lost its first ACK, and the next was refused (#81).
 	bool SynthSettingsLink::hides(const uint8_t _cc, const uint64_t _nowMs) const
 	{
 		const bool filtering = m_state != State::Idle || _nowMs < m_filterUntil;
-		return (filtering && (isPacket(_cc) || _cc == CcAck)) || (_cc == CcIAm && m_state == State::Greeting);
+		return (filtering && (isPacket(_cc) || (_cc == CcAck && m_ackOwed))) || (_cc == CcIAm && m_state == State::Greeting);
 	}
 
 	void SynthSettingsLink::takeReply(const std::vector<uint8_t>& _m, const uint64_t _nowMs)
@@ -325,6 +330,7 @@ namespace g1app
 		_toG1.insert(_toG1.end(), _msg.begin(), _msg.end());
 		m_filterUntil = UINT64_MAX;
 		m_state = _state;
+		m_ackOwed = _state == State::Writing;
 		m_deadline = _nowMs + _timeoutMs;
 	}
 }

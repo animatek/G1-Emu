@@ -14,6 +14,8 @@
 //   7. With setReread, the link keeps up with settings it did not write: an editor's, read back
 //      once it is quiet, and ones changed without a word (the panel's System menu), read again
 //      within the period.
+//   8. An editor's upload that begins by one of the link's reads gets its ACK, while the ACK to the
+//      link's own write stays hidden from the editor (issue #81).
 //   In 3, the keeper puts patches back into slots A and B, and the project's slots (only B on, B
 //   active) are written with the settings: they read back as the project had them (issue #75).
 //
@@ -89,7 +91,7 @@ namespace
 
 		g1app::Engine engine;
 		g1app::SynthSettingsLink link;
-		std::vector<uint8_t> fromG1, toEditor, toG1;
+		std::vector<uint8_t> fromG1, toEditor, toG1, heard;	// heard: all the editor got
 
 		void run(const uint64_t _ms)
 		{
@@ -104,6 +106,7 @@ namespace
 				mc.getPcPort().takeTx(fromG1);
 				toEditor.clear();
 				link.g1Sent(fromG1, now, toEditor);
+				heard.insert(heard.end(), toEditor.begin(), toEditor.end());
 				toG1.clear();
 				link.tick(now, toG1);
 				if(!toG1.empty())
@@ -123,6 +126,20 @@ namespace
 			return 0;
 		}
 
+
+		void editorSends(const std::vector<uint8_t>& _msg)
+		{
+			link.editorSent(_msg, engine.mc().ucCycles() / g_ms);
+			engine.mc().getPcPort().receive(_msg);
+		}
+
+		size_t acksHeard() const
+		{
+			size_t n = 0;
+			for(size_t i = 0; i + 5 < heard.size(); ++i)
+				n += heard[i] == 0xf0 && (heard[i + 2] >> 2) == 0x16 && (heard[i + 5] == 0x36 || heard[i + 5] == 0x7f);
+			return n;
+		}
 
 		// Settings sent to the OS as an editor sends them ($1F), past the link; _editor says whether
 		// the link is told, as the runner tells it of what an editor sends.
@@ -328,6 +345,37 @@ int main()
 	g1.sendAsEditor(silent, false);
 	const auto rev7 = waitFor(rev6, 4000, seen);
 	check(rev7 > rev6 && same(seen, silent), "settings changed without a word, read again: " + describe(seen));
+
+	// 8. The editor's ACKs are its own (#81)
+	{
+		link.setReread(0);
+		g1.run(1000);
+		const auto first = g1app::SlotKeeper::uploadMessages(g_simpleOsc, 0).front();
+		const auto close = g1app::pcsysex::frame(0x1e, 0, {0x40});
+		// Into the read (the OS takes some 15 ms to answer), and after its answer.
+		for(const uint64_t after : {5, 60, 200})
+		{
+			link.read();
+			g1.run(1);		// the link asks
+			g1.run(after);
+			g1.heard.clear();
+			g1.editorSends(first);
+			g1.run(200);
+			check(g1.acksHeard() == 1, "an upload begun " + std::to_string(after) + " ms after the link's read gets its ACK");
+			g1.editorSends(close);
+			g1.run(1500);
+		}
+		link.read();
+		g1.run(1000);
+		uint64_t rev8 = 0;
+		link.settings(seen, rev8);
+		g1.heard.clear();
+		auto own = seen;
+		own.clockBpm = 88;
+		link.write(own);
+		check(waitFor(rev8, 4000, seen) > 0 && same(seen, own), "the link still writes: " + describe(seen));
+		check(g1.acksHeard() == 0, "and the ACK to its own write does not reach the editor");
+	}
 
 	std::printf(failures ? "%d failure(s)\n" : "all ok\n", failures);
 	return failures ? 1 : 0;
