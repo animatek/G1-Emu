@@ -42,7 +42,8 @@
 		using Socket = int;
 		bool invalid(long long _s) { return _s < 0; }
 		void closeSocket(long long _s) { ::close(static_cast<Socket>(_s)); }
-		bool setNonBlocking(Socket _s) { const int f = fcntl(_s, F_GETFL, 0); return f >= 0 && fcntl(_s, F_SETFL, f | O_NONBLOCK) == 0; }
+		// Closed on exec too: an editor started by the plugin would inherit the port, and keep it taken after the plugin is gone.
+		bool setNonBlocking(Socket _s) { const int f = fcntl(_s, F_GETFL, 0); fcntl(_s, F_SETFD, FD_CLOEXEC); return f >= 0 && fcntl(_s, F_SETFL, f | O_NONBLOCK) == 0; }
 		bool wouldBlock() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 		bool initSockets() { return true; }
 #	ifdef MSG_NOSIGNAL

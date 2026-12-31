@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <thread>
 #include <vector>
@@ -64,6 +65,21 @@ int main()
 
 	DirectLink first, second;
 	std::string error;
+
+#ifndef _WIN32
+	// A program started from here (the editor, by a plugin's button) must not keep the port once the
+	// link is gone: nobody would answer there, and the editor would find it first.
+	{
+		CHECK(first.start("G1-Emu", error));
+		const auto port = first.port();
+		CHECK(std::system("sleep 2 &") == 0);
+		first.stop();
+		CHECK(first.start("G1-Emu", error));
+		CHECK(first.port() == port);
+		first.stop();
+	}
+#endif
+
 	CHECK(first.start("G1-Emu", error));
 	CHECK(second.start("G1-Emu 2", error));
 	CHECK(first.port() >= DirectLink::kBasePort);
