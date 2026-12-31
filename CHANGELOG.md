@@ -5,6 +5,13 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-30
+
+- [Perf] Claude: **the Micro takes about a tenth less CPU**: after every 68k instruction the eight host ports were served, though
+  a Micro has one DSP and a Regular four; now only the ones with a DSP behind. Asked for by Javier for AG1TEK.
+  - Checked on Linux: AG1TEK on a Ryzen 7 5700X, 34 to 31 % of a core on two patches; `g1patchtest`'s WAVs identical before and
+    after, three patches on the Micro and one on the Regular. On `boot-from-update`, not in `main` yet.
+
 ## 2026-12-26
 
 - [Build] Claude: **G1-Emu can be built inside another project on Windows**: `WindowsMidi.cmake` was looked for in the outer

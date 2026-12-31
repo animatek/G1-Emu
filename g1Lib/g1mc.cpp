@@ -226,8 +226,9 @@ namespace g1
 	{
 		const auto cycles = Mc68k::exec();
 		m_ucCycles += cycles;
-		for(auto& port : m_hostPorts)
-			port.exec(cycles);
+		// Only the ports with a DSP behind: the others never receive a word.
+		for(uint32_t i = 0; i < m_dspCount; ++i)
+			m_hostPorts[i].exec(cycles);
 		if((m_ucCycles & 0x3ff) < cycles)	// every ~1000 CPU cycles
 		{
 			const auto pos = m_pcTrailPos.load(std::memory_order_relaxed);
