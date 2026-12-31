@@ -323,9 +323,25 @@ namespace g1app
 		if(m_state == State::Requesting || m_state == State::Fetching)
 			m_dirty[m_slot] = true;		// asked again once things are quiet
 		m_state = State::Idle;
+		m_yield = false;
 		m_filterUntil = _nowMs + FilterTailMs;
 		m_replies.clear();
 		m_section.clear();
+	}
+
+	bool SlotKeeper::makeWay(const uint64_t _nowMs)
+	{
+		if(m_state == State::Uploading)
+			return false;
+		if(m_state != State::Requesting && m_state != State::Fetching)
+			return true;
+		if(m_deadline != 0 && _nowMs < m_deadline)
+		{
+			m_yield = true;		// tick() asks for nothing more: the next time there is nothing in flight
+			return false;
+		}
+		abort(_nowMs);
+		return true;
 	}
 
 	std::vector<SharedBanks::Store> SlotKeeper::takeStores()
@@ -648,6 +664,7 @@ namespace g1app
 			m_slot = slot;
 			send(frame(CcPatch, static_cast<uint8_t>(slot), {0x41, 0x35}), _nowMs, _toG1);	// RequestPatch
 			m_state = State::Requesting;
+			m_yield = false;
 			m_deadline = _nowMs + ReplyMs;
 			break;
 		}
@@ -676,6 +693,8 @@ namespace g1app
 					endTransaction();
 					break;
 				}
+				if(m_yield)
+					break;		// the editor is waiting: makeWay() ends the read
 				const auto& r = g_requests[m_step];
 				std::vector<uint8_t> payload = {m_pid, r.sc};
 				if(r.payload >= 0)

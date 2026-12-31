@@ -271,6 +271,14 @@ namespace g1app
 		m_filterUntil = _answered ? 0 : _nowMs + FilterTailMs;
 	}
 
+	bool PresetsLink::makeWay(const uint64_t _nowMs) const
+	{
+		// tick() ends what goes unanswered at its deadline. The margin is for when nobody ticks the
+		// link any more (Clavia's updater has the PC Port to itself): the editor does not wait for good.
+		constexpr uint64_t MarginMs = 100;
+		return m_state == State::Idle || m_state == State::Listing || _nowMs >= m_deadline + MarginMs;
+	}
+
 	void PresetsLink::editorSent(const std::vector<uint8_t>& _bytes, const uint64_t _nowMs)
 	{
 		m_editorRx.insert(m_editorRx.end(), _bytes.begin(), _bytes.end());

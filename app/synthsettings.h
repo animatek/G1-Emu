@@ -87,6 +87,9 @@ namespace g1app
 		void reset();
 
 		// Worker thread, with the engine lock held. _nowMs is the G1's own time (its CPU cycles).
+		// makeWay(): whether the editor's bytes may go to the G1 now. Not while a request of the
+		// link's is unanswered, some 15 ms (ReplyMs at most): the OS drops a message right behind another.
+		bool makeWay(uint64_t _nowMs) const;
 		void editorSent(const std::vector<uint8_t>& _bytes, uint64_t _nowMs);
 		void g1Sent(const std::vector<uint8_t>& _bytes, uint64_t _nowMs, std::vector<uint8_t>& _toEditor);
 		void tick(uint64_t _nowMs, std::vector<uint8_t>& _toG1);
@@ -96,7 +99,7 @@ namespace g1app
 
 		void startNext(uint64_t _nowMs, std::vector<uint8_t>& _toG1);
 		void request(const std::vector<uint8_t>& _msg, State _state, uint64_t _timeoutMs, uint64_t _nowMs, std::vector<uint8_t>& _toG1);
-		void finish(uint64_t _nowMs);
+		void finish(uint64_t _nowMs, bool _answered = false);
 		bool hides(uint8_t _cc, uint64_t _nowMs) const;
 		void takeReply(const std::vector<uint8_t>& _m, uint64_t _nowMs);
 
@@ -117,7 +120,8 @@ namespace g1app
 		// patch loaded or uploaded into slot A changes; with an old one the OS drops the write.
 		bool m_pidFresh = false;
 		uint64_t m_deadline = 0;
-		uint64_t m_filterUntil = 0;		// replies to the link are hidden from the editor until then
+		uint64_t m_filterUntil = 0;		// the link asks for nothing until then, and hides a late reply
+		bool m_readOwed = false;		// the OS has still to answer the link's read: those packets are not the editor's
 		bool m_ackOwed = false;			// the OS has still to ACK the link's own write: that ACK is not the editor's
 		uint64_t m_lastActivity = 0;	// the editor's last message
 		std::atomic<uint64_t> m_rereadMs{0};

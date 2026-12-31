@@ -85,7 +85,11 @@ clap-juce-extensions; `clap-validator` passes it. The design is
   it over the PC Port like an editor (RequestPatch, 13 GetPatch) once a slot may have changed
   (the editor's edits, the G1's own Parameter and NewPatchInSlot reports) and the port has been
   quiet for 1 s, and hides its own traffic from the editor. It never speaks while an editor's
-  upload is half sent. On a restore it uploads the saved sections after the G1 boots, after the
+  upload is half sent. The runner gives the editor's bytes to the G1 only once
+  `makeWay()` lets it: never during a restore's upload, nor before the reply to the one request the
+  read has in flight (the OS drops a message right behind another); the read then starts again later. The
+  settings' and the presets' links have a `makeWay()` too, which the standalone asks as well
+  (`g1makewaytest`). On a restore it uploads the saved sections after the G1 boots, after the
   Program Changes. `getStateInformation` saves the slots as last read (an edit less than ~1.5 s
   old may be missing). `g1slotkeepertest` and `g1vst3check plugin.vst3 --slots` test it.
 - **Engine swaps** (a project's state arriving) happen on the message thread with processing

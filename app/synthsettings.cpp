@@ -155,6 +155,7 @@ namespace g1app
 		m_pidFresh = false;
 		m_state = State::Idle;
 		m_ackOwed = false;
+		m_readOwed = false;
 		m_greeted = false;
 		m_pid = 0;
 		m_deadline = m_filterUntil = m_lastActivity = m_lastRead = 0;
@@ -166,11 +167,20 @@ namespace g1app
 	// ____________________________________________________________________________________________
 	// Worker thread
 
-	void SynthSettingsLink::finish(const uint64_t _nowMs)
+	// _answered: no late reply is coming, so nothing more is kept from the editor.
+	void SynthSettingsLink::finish(const uint64_t _nowMs, const bool _answered)
 	{
 		m_state = State::Idle;
+		if(_answered)
+			m_readOwed = false;
 		m_filterUntil = _nowMs + FilterTailMs;
 		m_packets.clear();
+	}
+
+	bool SynthSettingsLink::makeWay(const uint64_t _nowMs) const
+	{
+		const bool waiting = m_state == State::Greeting || m_state == State::Reading || (m_state == State::Writing && m_ackOwed);
+		return !waiting || _nowMs >= m_deadline;
 	}
 
 	void SynthSettingsLink::editorSent(const std::vector<uint8_t>& _bytes, const uint64_t _nowMs)
@@ -218,10 +228,12 @@ namespace g1app
 	// The answers to the link's own requests, while one is open or shortly after: not the editor's.
 	// The OS ACKs each of its writes once, and its reads never: any other ACK is the editor's. With
 	// all of them hidden, an upload begun by a read lost its first ACK, and the next was refused (#81).
+	// Nor are packets the link's once its read is answered: hidden for a while longer, they left an
+	// editor that was reading a patch waiting for a section.
 	bool SynthSettingsLink::hides(const uint8_t _cc, const uint64_t _nowMs) const
 	{
 		const bool filtering = m_state != State::Idle || _nowMs < m_filterUntil;
-		return (filtering && (isPacket(_cc) || (_cc == CcAck && m_ackOwed))) || (_cc == CcIAm && m_state == State::Greeting);
+		return (filtering && ((isPacket(_cc) && m_readOwed) || (_cc == CcAck && m_ackOwed))) || (_cc == CcIAm && m_state == State::Greeting);
 	}
 
 	void SynthSettingsLink::takeReply(const std::vector<uint8_t>& _m, const uint64_t _nowMs)
@@ -250,7 +262,7 @@ namespace g1app
 				++m_revision;
 			}
 			m_pidFresh = true;
-			finish(_nowMs);
+			finish(_nowMs, true);
 		}
 		m_packets.clear();
 	}
@@ -331,6 +343,7 @@ namespace g1app
 		m_filterUntil = UINT64_MAX;
 		m_state = _state;
 		m_ackOwed = _state == State::Writing;
+		m_readOwed = _state == State::Reading;
 		m_deadline = _nowMs + _timeoutMs;
 	}
 }

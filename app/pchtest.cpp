@@ -151,7 +151,7 @@ int main()
 					link.editorSent(nmeConnects, now);
 				}
 			}
-			if(!held.empty() && !link.uploading())
+			if(!held.empty() && link.makeWay(now))
 			{
 				mc.getPcPort().receive(held);
 				link.editorSent(held, now);

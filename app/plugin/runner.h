@@ -200,7 +200,7 @@ namespace g1app
 		std::atomic<bool> m_selectedControllers{false};	// MIDI CC Mode on Selected Slots (setSelectedControllers)
 		std::atomic<bool> m_octaveShift{false};			// Octave Shift On (setOctaveShift)
 		std::vector<uint8_t> m_routed;					// deliver()
-		std::vector<uint8_t> m_editorHeld;	// worker thread: the editor's bytes, held while the keeper uploads a slot
+		std::vector<uint8_t> m_editorHeld;	// worker thread: the editor's bytes, held until the keeper and the links makeWay()
 		pcsysex::SysexTracker m_editorSysex;			// worker thread: the editor's bytes in the G1 stop inside a SysEx (#81)
 
 		std::atomic<uint64_t> m_consumed{0};	// frames the host has taken (audio thread writes)

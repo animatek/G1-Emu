@@ -50,7 +50,7 @@ namespace g1app
 		struct UploadStatus { bool busy = false, ok = false; std::string message; uint64_t serial = 0; };
 		UploadStatus uploadStatus() const;
 		// A patch going in packet by packet: anything else sent to the PC Port meanwhile makes the OS
-		// drop it (#75, #81), so the editor's bytes wait (runner, EmuHost). Worker thread.
+		// drop it (#75, #81), so the editor's bytes wait (makeWay). Worker thread.
 		bool uploading() const { return m_state == State::Uploading; }
 
 		// A slot's MIDI controllers: which CC moves which parameter of its patch (its ControlMap),
@@ -77,6 +77,10 @@ namespace g1app
 		void reset();
 
 		// Worker thread, with the engine lock held. _nowMs is the G1's own time (its CPU cycles).
+		// makeWay(): whether the editor's bytes may go to the G1 now. Not in the middle of what the user
+		// asked the link for (an upload, a load, a store, a slot's MIDI controllers), which the OS or the
+		// link would lose. A bank being read does not hold them: it is left and read again later.
+		bool makeWay(uint64_t _nowMs) const;
 		void editorSent(const std::vector<uint8_t>& _bytes, uint64_t _nowMs);
 		void g1Sent(const std::vector<uint8_t>& _bytes, uint64_t _nowMs, std::vector<uint8_t>& _toEditor);
 		void tick(uint64_t _nowMs, std::vector<uint8_t>& _toG1);

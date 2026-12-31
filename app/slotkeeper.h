@@ -49,7 +49,7 @@ namespace g1app
 		size_t slotCount() const { return m_slotCount; }
 
 		// Worker thread, with the engine lock held. _nowMs is the G1's own time (its CPU cycles).
-		void editorSent(const std::vector<uint8_t>& _bytes, uint64_t _nowMs);	// already given to the G1
+		void editorSent(const std::vector<uint8_t>& _bytes, uint64_t _nowMs);	// already given to the G1, once makeWay() let it
 		void g1Sent(const std::vector<uint8_t>& _bytes, uint64_t _nowMs, std::vector<uint8_t>& _toEditor);
 		// Before the links filter their own replies from the PC Port stream.
 		void observeStoreReplies(const std::vector<uint8_t>& _bytes, uint64_t _nowMs);
@@ -70,9 +70,16 @@ namespace g1app
 		void reread(size_t _slot);
 		// True while nothing is waiting to be fetched or uploaded: slots() is what the G1 has.
 		bool settled() const;
-		// Worker thread. True while the keeper uploads a slot: from its first packet to its last
-		// nothing else may reach the OS, which drops an upload another message comes into half
-		// done (#75). The runner holds the editor's bytes meanwhile.
+		// Worker thread. The editor has something for the G1: true if it may go now. Asked again
+		// before every try, with the bytes held until then, in order:
+		//  - While the keeper uploads a slot nothing else may reach the OS, which drops an upload
+		//    another message comes into half done (#75).
+		//  - While a request of the keeper's read is unanswered: the OS drops a message that comes
+		//    right behind another, so the editor's request, or the keeper's, would be lost. It is one
+		//    reply, some 5 to 15 ms (ReplyMs at most), not the whole read, which is left there and
+		//    begun again later. With nothing of the keeper's in flight, every reply is the editor's.
+		bool makeWay(uint64_t _nowMs);
+		// Worker thread. True while the keeper uploads a slot.
 		bool uploading() const { return m_state == State::Uploading; }
 		// Worker thread. True while an editor's upload is between its first packet and its last: the
 		// settings' and presets' links keep out of it too, however slow the acks are (#81: a request
@@ -110,6 +117,7 @@ namespace g1app
 		std::array<bool, SlotCount> m_dirty{true, true, true, true};	// fetch all once at boot
 
 		std::atomic<size_t> m_slotCount{SlotCount};
+		bool m_yield = false;		// the editor's bytes are held: the read sends no more requests
 		bool m_editorWaits = false;	// the editor spoke to an idle keeper: replies are its own
 		std::atomic<State> m_state{State::Boot};
 		std::atomic<uint32_t> m_revision{0};

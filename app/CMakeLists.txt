@@ -85,6 +85,14 @@ target_link_libraries(g1uploadgaptest PRIVATE g1Core)
 add_test(NAME g1uploadgaptest COMMAND g1uploadgaptest)
 set_tests_properties(g1uploadgaptest PROPERTIES TIMEOUT 600 LABELS g1 SKIP_RETURN_CODE 77)
 
+# An editor's requests while the settings' or the presets' link talks to the G1.
+add_executable(g1makewaytest makewaytest.cpp)
+target_link_libraries(g1makewaytest PRIVATE g1Core)
+add_test(NAME g1makewaytest COMMAND g1makewaytest)
+add_test(NAME g1makewaytest-micro COMMAND g1makewaytest)
+set_tests_properties(g1makewaytest-micro PROPERTIES ENVIRONMENT "G1_MODEL=micro")
+set_tests_properties(g1makewaytest g1makewaytest-micro PROPERTIES TIMEOUT 300 LABELS g1 SKIP_RETURN_CODE 77)
+
 # The G1 started from the OS image alone, with our own boot ROM (issue #16).
 add_executable(g1bootromtest bootromtest.cpp)
 target_link_libraries(g1bootromtest PRIVATE g1Core)

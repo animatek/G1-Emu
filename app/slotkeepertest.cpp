@@ -17,6 +17,9 @@
 //      Keyboard Mode on Selected Slots it layers them on the selected slots, and with MIDI CC
 //      Mode on Selected Slots the controllers too. With Octave Shift Off the notes are not moved.
 //   7. pack()/unpack() keep the slots as they are.
+//   8. The editor asks for a bank's patch list as the keeper starts reading: it is answered.
+//   9. The editor asks for the slot the keeper is reading, at every point of the read: it gets its
+//      own answers and none of the keeper's.
 //
 // Also: slots() gives the patches of a restore from the moment it is asked for, before the G1 has
 // booted, and a G1 that does not answer in time does not make the keeper forget a patch it knew.
@@ -64,7 +67,7 @@ namespace
 		g1app::Engine& engine;
 		g1app::SlotKeeper* keeper = nullptr;
 		double peak = 0;
-		// An editor's bytes for the G1, held while the keeper uploads (as the runner does).
+		// An editor's bytes for the G1, held until the keeper makes way (as the runner does).
 		std::vector<uint8_t> editorHeld;
 		bool editorOnUpload = false;	// the editor talks once the keeper's upload has begun
 		uint64_t uploadBegan = 0;
@@ -90,7 +93,7 @@ namespace
 					// NME connecting: IAm, then RequestPatch for slot B (A on a Micro, which has no other).
 					editorHeld = {0xf0, 0x33, 0x00, 0x06, 0x00, 0x03, 0x03, 0xf7, 0xf0, 0x33, static_cast<uint8_t>(0x5c | requestSlot), 0x06, 0x41, 0x35, static_cast<uint8_t>(0x7b + requestSlot), 0xf7};	// the checksum counts the slot
 				}
-				if(!editorHeld.empty() && keeper && !keeper->uploading())
+				if(!editorHeld.empty() && keeper && keeper->makeWay(nowMs()))
 				{
 					mc.getPcPort().receive(editorHeld);
 					keeper->editorSent(editorHeld, nowMs());
@@ -505,7 +508,7 @@ int main()
 	check(g1app::SlotKeeper::unpack(g1app::SlotKeeper::pack(got), back) && back == got, "pack/unpack keep the slots");
 	check(!g1app::SlotKeeper::unpack({1, 2, 3}, back), "unpack refuses what is not its format");
 
-	// 7. The editor asks for a bank's patch list (PatchHandling GetPatchList, answered with an ACK
+	// 8. The editor asks for a bank's patch list (PatchHandling GetPatchList, answered with an ACK
 	//     on slot A) just as the keeper starts reading slot A after an upload: the answer is the
 	//     editor's, and must reach it at once (stream of 2026-11-02: a synth refresh took seconds,
 	//     a Store was lost).
@@ -603,6 +606,138 @@ int main()
 		std::printf("     the G1 sent %d ACKs meanwhile, the editor got %d\n", acksIn(raw), acksIn(seen));
 		check(answeredAt && answeredAt - asked < 500, "the editor's patch list request is answered to the editor while the keeper reads slot A");
 		bench.runUntilSettled(10000);
+	}
+
+	// 9. The editor asks for slot A while the keeper is reading it, at every point of the read: it
+	//    must get the ACK and the section it asked for, once each, and nothing the keeper had asked
+	//    for. On odd rounds a parameter goes just ahead of the request, as while a knob is dragged:
+	//    the keeper is idle again by the time the request comes, with its own reply still on its way.
+	{
+		auto& mc = engine.mc();
+		auto message = [](std::vector<uint8_t> _m)
+		{
+			uint32_t sum = 0;
+			for(const auto b : _m)
+				sum += b;
+			_m.push_back(static_cast<uint8_t>(sum & 0x7f));
+			_m.push_back(0xf7);
+			return _m;
+		};
+		std::vector<uint8_t> seen, raw;
+		std::vector<std::vector<uint8_t>> held;	// the editor's messages, until the keeper makes way
+		uint64_t heldSince = 0, longest = 0;
+		// One message a millisecond, as over a cable: the OS drops one right behind another.
+		auto deliver = [&]
+		{
+			if(held.empty() || !second.makeWay(bench.nowMs()))
+				return;
+			longest = std::max(longest, bench.nowMs() - heldSince);
+			mc.getPcPort().receive(held.front());
+			second.editorSent(held.front(), bench.nowMs());
+			held.erase(held.begin());
+			heldSince = bench.nowMs();
+		};
+		auto edit = [&](const std::vector<uint8_t>& _m)
+		{
+			if(held.empty())
+				heldSince = bench.nowMs();
+			held.push_back(_m);
+		};
+		// A millisecond of the G1; true if the keeper asked for something.
+		auto step = [&]
+		{
+			std::vector<uint8_t> fromG1, toG1;
+			deliver();
+			const auto end = mc.ucCycles() + g_ms;
+			while(mc.ucCycles() < end)
+				mc.exec();
+			mc.getPcPort().takeTx(fromG1);
+			raw.insert(raw.end(), fromG1.begin(), fromG1.end());
+			second.g1Sent(fromG1, bench.nowMs(), seen);
+			second.tick(bench.nowMs(), toG1);
+			if(!toG1.empty())
+				mc.getPcPort().receive(toG1);
+			return !toG1.empty();
+		};
+		// The RequestPatch ACKs and the patch packets in _b, and the last ACK's pid.
+		struct Count { int acks = 0, packets = 0; uint8_t pid = 0, type = 0; };
+		auto count = [](const std::vector<uint8_t>& _b)
+		{
+			Count c;
+			for(size_t k = 0; k + 7 < _b.size(); ++k)
+			{
+				if(_b[k] != 0xf0 || _b[k + 1] != 0x33)
+					continue;
+				const auto cc = _b[k + 2] >> 2;
+				if(cc == 0x16 && _b[k + 5] == 0x36)
+				{
+					++c.acks;
+					c.pid = _b[k + 6];
+				}
+				if(cc >= 0x1c && cc <= 0x1f)
+				{
+					if(!c.packets)
+						c.type = static_cast<uint8_t>((_b[k + 5] << 1) | (_b[k + 6] >> 6));	// 7-bit packed
+					++c.packets;
+				}
+			}
+			return c;
+		};
+		const auto request = message({0xf0, 0x33, 0x5c, 0x06, 0x41, 0x35});
+		bench.runUntilSettled(10000);
+		edit(request);
+		step();
+		for(int t = 0; t < 1000 && !count(seen).acks; ++t)
+			step();
+		uint8_t pid = count(seen).pid;
+		check(count(seen).acks == 1, "the editor's request for slot A is answered with the keeper idle");
+		bench.runUntilSettled(10000);
+
+		int rounds = 0, started = 0, noAck = 0, wrongAcks = 0, noSection = 0, strays = 0;
+		for(int delay = 0; delay < 132; delay += 6, ++rounds)	// a read takes some 130 ms
+		{
+			const auto parameter = [&](const int _v) { return message({0xf0, 0x33, 0x4c, 0x06, pid, 0x40, 0x01, 0x01, 0x00, static_cast<uint8_t>(_v)}); };
+			edit(parameter(20 + rounds));
+			bool asked = false;
+			for(int t = 0; t < 5000 && !asked; ++t)
+				asked = step();
+			started += asked;
+			for(int t = 0; t < delay; ++t)
+				step();
+			seen.clear();
+			raw.clear();
+			if(rounds & 1)
+				edit(parameter(70 + rounds));
+			edit(request);
+			for(int t = 0; t < 400; ++t)	// past the keeper's late replies, short of its next read
+				step();
+			const auto a = count(seen);
+			const auto g1 = count(raw);
+			noAck += a.acks == 0;
+			wrongAcks += a.acks > 1;
+			strays += a.packets;
+			if(g1.acks)
+				pid = g1.pid;
+			seen.clear();
+			edit(message({0xf0, 0x33, 0x5c, 0x06, pid, 0x20, 0x28}));	// GetPatch: the header
+			for(int t = 0; t < 400; ++t)
+				step();
+			const auto h = count(seen);
+			noSection += h.type != 33;
+			if(std::getenv("G1_KEEPER_TRACE") || a.acks != 1 || a.packets || h.type != 33)
+				std::printf("     %3d ms into the read%s: the G1 sent %d ACKs and %d packets, the editor got %d and %d; then a section of type %d\n",
+					delay, (rounds & 1) ? ", after a parameter" : "", g1.acks, g1.packets, a.acks, a.packets, h.type);
+			bench.runUntilSettled(10000);
+		}
+		std::printf("     %d requests during a read: %d with no ACK, %d with one too many, %d packets of the keeper's, %d with no header\n",
+			rounds, noAck, wrongAcks, strays, noSection);
+		check(started == rounds, "the keeper starts a read after each parameter change");
+		std::printf("     the editor's bytes were held %llu ms at most\n", static_cast<unsigned long long>(longest));
+		check(longest < 50, "the editor waits for one reply, not for the whole read");
+		check(noAck == 0, "an editor's request during the keeper's read gets its ACK");
+		check(wrongAcks == 0 && strays == 0, "and none of the replies the keeper was waiting for");
+		check(noSection == 0, "and then the section it asks for");
+		check(second.settled() && !second.slots()[0].empty(), "the keeper reads slot A in the end");
 	}
 
 	std::printf("%s\n", failures ? "FAILED" : "passed");

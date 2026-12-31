@@ -409,7 +409,8 @@ namespace g1app
 			// The editor's bytes, whenever they come: the PC Port has no timing to keep. But not while
 			// the keeper uploads a slot (a project's slots going back in, as NME connects): a message
 			// between two of its packets makes the OS drop the upload half done, and the slot shows
-			// Error (#75). They wait, in order, until the upload ends.
+			// Error (#75). Nor right behind a request of the keeper's read, or the OS drops one of the
+			// two: they wait, in order, for its reply (makeWay). The settings' and the presets' links' too.
 			if(m_pcPort)
 			{
 				m_pcPort->poll(pcIn);
@@ -430,7 +431,8 @@ namespace g1app
 				m_pcIn += linkIn.size();
 				m_editorHeld.insert(m_editorHeld.end(), linkIn.begin(), linkIn.end());
 			}
-			if(!m_editorHeld.empty() && !(m_keeper && m_keeper->uploading()))
+			const auto way = [&](auto* _link) { return !_link || _link->makeWay(nowMs()); };
+			if(!m_editorHeld.empty() && way(m_settings) && way(m_presets) && way(m_keeper))
 			{
 				mc.getPcPort().receive(m_editorHeld);
 				m_editorSysex.feed(m_editorHeld);

@@ -624,7 +624,7 @@ namespace g1app
 
 		std::vector<std::vector<uint8_t>> incoming;
 		std::vector<uint8_t> routed;	// the MIDI port's bytes, the notes moved by their slot's octave shift
-		std::vector<uint8_t> out, toEditor, toG1, linkIn, microReply;
+		std::vector<uint8_t> out, toEditor, toG1, linkIn, microReply, editorHeld;
 		constexpr uint64_t msCycles = g1::g_ucClock / 1000;	// the G1's own time, for the settings link
 
 		// G1_MIDI_LOG=1: every chunk in and out of both ports, with its first bytes. The G1's
@@ -666,13 +666,7 @@ namespace g1app
 				logMidi("in ", "PC Port", incoming[m_pcPort]);
 				pcLog.write(reinterpret_cast<const char*>(incoming[m_pcPort].data()), static_cast<std::streamsize>(incoming[m_pcPort].size()));
 				pcLog.flush();
-				if(m_microUpdate)
-					m_microUpdate->feed(incoming[m_pcPort], microReply);
-				else
-					mc.getPcPort().receive(incoming[m_pcPort]);
-				editorSysex.feed(incoming[m_pcPort]);
-				m_synthSettings.editorSent(incoming[m_pcPort], mc.ucCycles() / msCycles);
-				m_presets.editorSent(incoming[m_pcPort], mc.ucCycles() / msCycles);
+				editorHeld.insert(editorHeld.end(), incoming[m_pcPort].begin(), incoming[m_pcPort].end());
 				incoming[m_pcPort].clear();
 			}
 			// The editor on the direct link talks to the same PC Port.
@@ -682,13 +676,21 @@ namespace g1app
 			{
 				m_pcIn += linkIn.size();
 				logMidi("in ", "Link", linkIn);
+				editorHeld.insert(editorHeld.end(), linkIn.begin(), linkIn.end());
+			}
+			// Both wait, in order, while a request of the links' is unanswered or a patch of the Presets
+			// page's goes in: the OS drops a message right behind another. Clavia's updater waits for nothing.
+			const auto editorMs = mc.ucCycles() / msCycles;
+			if(!editorHeld.empty() && (m_updateMode || (m_synthSettings.makeWay(editorMs) && m_presets.makeWay(editorMs))))
+			{
 				if(m_microUpdate)
-					m_microUpdate->feed(linkIn, microReply);
+					m_microUpdate->feed(editorHeld, microReply);
 				else
-					mc.getPcPort().receive(linkIn);
-				editorSysex.feed(linkIn);
-				m_synthSettings.editorSent(linkIn, mc.ucCycles() / msCycles);
-				m_presets.editorSent(linkIn, mc.ucCycles() / msCycles);
+					mc.getPcPort().receive(editorHeld);
+				editorSysex.feed(editorHeld);
+				m_synthSettings.editorSent(editorHeld, editorMs);
+				m_presets.editorSent(editorHeld, editorMs);
+				editorHeld.clear();
 			}
 			{
 				// The window's keyboard (#84), after what the port brought: both come as whole messages.
