@@ -5,6 +5,15 @@ its line here, in the same commit** (see `CLAUDE.md`). Each entry says who made 
 and how it was checked; the commit is the one that brings the entry (`git log -- CHANGELOG.md`).
 Older entries cite their commit by hand.
 
+## 2026-12-31
+
+- [Perf] Claude: **a DSP with little to do takes less CPU**: the skip over the OS's idle loop (`Dsp::skipIdle`) no longer stops at
+  the ticks of the audio clock that serve no word, six of nine per sample on the Micro. Asked for by Javier for AG1TEK.
+  - On a Ryzen 7 5700X: the Regular's four DSPs take 16-18 % less with SimpleOSC and FM303 and the same with WavetableSynth; AG1TEK
+    goes from 23.3 to 22 % of a core with SimpleOSC, and stays as it was with patches that keep its DSP busy.
+  - Checked on Linux: `g1patchtest`'s WAVs identical before and after in 38 renders, 28 on the Micro and 10 on the Regular, 20 of
+    them with sound. On `boot-from-update`, not in `main` yet.
+
 ## 2026-12-30
 
 - [Perf] Claude: **the Micro takes about a tenth less CPU**: after every 68k instruction the eight host ports were served, though

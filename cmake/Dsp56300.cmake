@@ -122,6 +122,37 @@ g1_dsp_replace(esaiclock.cpp
 				return false;
 ]=])
 
+# How many of the clock's next ticks serve nothing: with two codec words and one transmit slot, a Micro's DSP has six
+# such ticks of nine per sample. Dsp::skipIdle takes them without leaving its skip.
+g1_dsp_replace(esaiclock.h
+	[=[		uint32_t execOne() noexcept;	// G1-Emu: one slot, see exec()]=]
+	[=[		uint32_t execOne() noexcept;	// G1-Emu: one slot, see exec()
+		uint32_t emptyTicks(uint64_t _ahead) const noexcept;	// G1-Emu]=])
+g1_dsp_replace(esaiclock.cpp
+	[=[	uint32_t EsxiClock::execOne() noexcept
+	{]=]
+	[=[	uint32_t EsxiClock::emptyTicks(const uint64_t _ahead) const noexcept
+	{
+		// None, if two could be due within _ahead
+		if(*m_dspInstructionCounter + _ahead >= m_lastClock + 2ull * m_cyclesPerSample)
+			return 0;
+		int64_t ticks = std::numeric_limits<int32_t>::max();
+		auto next = [&ticks](const Clock& _c)
+		{
+			if(_c.divider != std::numeric_limits<uint32_t>::max())
+				ticks = std::min(ticks, static_cast<int64_t>(_c.divider) - _c.counter);
+		};
+		for(const auto& e : m_esais)
+		{
+			if(e.esai->hasEnabledTransmitters())	next(e.tx);
+			if(e.esai->hasEnabledReceivers())		next(e.rx);
+		}
+		return static_cast<uint32_t>(std::max<int64_t>(ticks, 0));
+	}
+
+	uint32_t EsxiClock::execOne() noexcept
+	{]=])
+
 # DMA per request in block mode without clearing DE (DTM=100). The G1's DSP 0 brings in the
 # left audio input this way: DMA3 moves ESSI1 RX to X:$6C5 (a 1-word block) and its interrupt
 # (vector $1E) copies ESSI0 RX to X:$6C4. The core takes block mode by request only when it

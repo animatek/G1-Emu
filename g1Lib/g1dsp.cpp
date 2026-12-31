@@ -414,10 +414,11 @@ namespace g1
 				const uint64_t due = m_periph.getTargetClock();
 				const auto k = stop > cyc && due > ins ? std::min((stop - cyc) / dCyc, (due - ins) / dIns) : 0;
 				if(k)
-				{
 					m_dsp.fastForward(static_cast<dsp56k::TWord>(k * dIns), static_cast<dsp56k::TWord>(k * dCyc));
-					m_idle.instructions = ins + k * dIns;
-					m_idle.cycles = cyc + k * dCyc;
+				if(idleTicks(stop) || k)
+				{
+					m_idle.instructions = m_dsp.getInstructionCounter();
+					m_idle.cycles = m_dsp.getCycles();
 					++m_idleSkips;
 					return true;
 				}
@@ -436,6 +437,59 @@ namespace g1
 		m_idle.cycles = cyc;
 		m_idle.valid = true;
 		return false;
+	}
+
+	// skipIdle, on through the ticks of the ESSI clock that serve no word (EsxiClock::emptyTicks), six of nine per sample on
+	// a Micro. The peripherals are served where the loop would have served them: before each of its three reads of a
+	// peripheral register, with the counters they would have seen there. So the output is still byte-identical. It stops
+	// before the first iteration that could raise an interrupt or a DMA request.
+	bool Dsp::idleTicks(const uint64_t _stop)
+	{
+		// The instructions and cycles before the loop's reads of HSR, DOR1 and DCO1, and those of the whole iteration
+		struct Point { dsp56k::TWord instructions, cycles; };
+		static constexpr std::array<Point, 4> points = {{{0, 0}, {1, 5}, {2, 6}, {6, 13}}};
+		constexpr uint64_t dIns = points.back().instructions, dCyc = points.back().cycles;
+		if(m_idle.dInstructions != dIns || m_idle.dCycles != dCyc)
+			return false;
+		// With a heavy patch there is mostly nothing to gain: find out first
+		const auto& clock = m_periph.getEssiClock();
+		if(m_dsp.getCycles() + dCyc > _stop || !clock.emptyTicks(dCyc))
+			return false;
+
+		const auto serve = m_dsp.getExecPeripheralsFunc();
+		const auto& hi08 = hdi08();
+		if(m_dsp.getInterruptFunc() != serve || hi08.hasRXData()
+			|| dsp56k::bittest<dsp56k::TWord, dsp56k::HDI08::HCR_HTIE>(hi08.readControlRegister())
+			|| (m_periph.getDMA().getDSTR() & (1u << dsp56k::Dma::Dact)))
+			return false;
+		constexpr dsp56k::TWord timerInterrupts = (1u << dsp56k::Timer::M_TOIE) | (1u << dsp56k::Timer::M_TCIE);
+		for(int i = 0; i < 3; ++i)
+			if(m_periph.getTimers().readTCSR(i) & timerInterrupts)
+				return false;
+
+		bool moved = false;
+		while(m_dsp.getCycles() + dCyc <= _stop)
+		{
+			const uint64_t ins = m_dsp.getInstructionCounter(), due = m_periph.getTargetClock();
+			if(due >= ins + dIns)
+			{
+				const auto k = std::min((_stop - m_dsp.getCycles()) / dCyc, (due - ins) / dIns);
+				m_dsp.fastForward(static_cast<dsp56k::TWord>(k * dIns), static_cast<dsp56k::TWord>(k * dCyc));
+			}
+			else
+			{
+				if(!clock.emptyTicks(dCyc))
+					break;
+				for(size_t i = 1; i < points.size(); ++i)
+				{
+					if(m_periph.getTargetClock() <= m_dsp.getInstructionCounter())
+						serve(&m_dsp);
+					m_dsp.fastForward(points[i].instructions - points[i - 1].instructions, points[i].cycles - points[i - 1].cycles);
+				}
+			}
+			moved = true;
+		}
+		return moved;
 	}
 
 	// The loop is the OS's: the same words on the four DSPs with OS 3.03. Anything else is not skipped.
