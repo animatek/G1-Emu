@@ -460,7 +460,7 @@ namespace g1app
 				const auto stop = mc.ucCycles() + g1::g_ucClock / 2000;
 				while(produced < limit && mc.ucCycles() < stop)
 				{
-					mc.exec();
+					mc.execUntil(stop);
 					produced = m_bridge.produced();
 				}
 				// The G1's MIDI OUT goes to the host as the plugin's MIDI output, at the host frame its

@@ -53,6 +53,8 @@ namespace g1
 		constexpr uint64_t g_linkLatency = Dsp::LinkLatency;
 		// First instruction of the OS's idle loop (skipIdle).
 		constexpr dsp56k::TWord g_idlePc = 0x16c;
+		// What one iteration of it costs.
+		constexpr dsp56k::TWord g_idleInstructions = 6, g_idleCycles = 13;
 		// Each ESSI's receive DMA writes into a 9-word ring: X:$6C0 (ESSI0) and X:$6C9 (ESSI1).
 		// Word i of the block always goes to base+i.
 		constexpr dsp56k::TWord g_linkBase[2] = {0x6c0, 0x6c9};
@@ -185,6 +187,7 @@ namespace g1
 		m_hdiUc.setIcrWriteCallback([this](const uint8_t _icr)
 		{
 			hdi08().setHostFlags((_icr & mc68k::Hdi08::Hf0) ? 1 : 0, (_icr & mc68k::Hdi08::Hf1) ? 1 : 0);
+			m_idle.valid = false;	// the idle loop tests HF0
 		});
 		m_hdiUc.setWriteIrqCallback([this](const uint8_t _vector) { hostCommand(_vector); });
 		m_hdiUc.setReadIsrCallback([this](const uint8_t _isr) { return readIsr(_isr); });
@@ -283,9 +286,6 @@ namespace g1
 
 	template<bool Profile> void Dsp::runUntilImpl(const uint64_t _cycles)
 	{
-		// Between two catch-ups the CPU may have written the host port (HF0, which the idle loop
-		// tests, changes no DSP register): what skipIdle learned is only valid within one.
-		m_idle.valid = false;
 		if(m_jitDead)
 		{
 			runDead(_cycles);
@@ -374,14 +374,14 @@ namespace g1
 	// The OS's idle loop, $16C-$172: while X:$1 (blocks since the last control-rate pass) is 3 or less
 	// it tests HF0, reads DOR1 and DCO1 into r3 and r4 and X:$1 into a, and goes round again. It
 	// writes nothing, and nothing it reads changes until an interrupt (the sample clock, a peripheral)
-	// or the CPU (only between catch-ups, never inside one: runUntil forgets what was learned). With a light patch a DSP spends
-	// ~90 % of its instructions here, one JIT dispatch per short block. So once two whole iterations
-	// have left every register as it was and cost the same, the DSP is moved on by as many whole
-	// iterations as fit before the next point where anything could differ: the target, the next sample
-	// clock, the next point where a peripheral is due (by instructions or by cycles), and the next
-	// multiple of 1024 cycles, after which runUntil calls drainAudio (where a new CRA anchors an ESSI's
-	// clock). It lands at the start of an iteration, with the registers, the instruction count and the
-	// cycle count it would have had, and runs on from there: the output is byte-identical
+	// or the CPU (only between catch-ups). With a light patch a DSP spends ~90 % of its instructions
+	// here, one JIT dispatch per short block. So once a whole iteration has run and the next one would
+	// leave everything as it is (idleSettled), the DSP is moved on by as many whole iterations as fit
+	// before the next point where anything could differ: the target, the next sample clock, the next
+	// point where a peripheral is due (by instructions or by cycles) and, while an ESSI has a new CRA,
+	// the next multiple of 1024 cycles, after which runUntil calls drainAudio (where the CRA anchors the
+	// ESSI's clock). It lands at the start of an iteration, with the registers, the instruction count and
+	// the cycle count it would have had, and runs on from there: the output is byte-identical
 	// (tools/bench/golden.sh). G1_NO_IDLE_SKIP turns it off.
 	bool Dsp::skipIdle(const uint64_t _target)
 	{
@@ -394,49 +394,56 @@ namespace g1
 		}
 		const uint64_t ins = m_dsp.getInstructionCounter();
 		const uint64_t cyc = m_dsp.getCycles();
-		// Immediately after fastForward only the two counters have advanced. Once the
-		// checks above rule out an interrupt, run the next iteration without comparing
-		// the entire register file with the same snapshot a second time.
-		if(m_idle.valid && m_idle.stable && ins == m_idle.instructions && cyc == m_idle.cycles)
-			return false;
-
-		const auto& regs = m_dsp.regs();
-		// what the pipeline has pending at this point is part of the state: it decides the next cycles
-		if(m_idle.valid && std::memcmp(&m_idle.regs, &regs, sizeof(regs)) == 0
-			&& m_idle.pipeline == m_dsp.getPipelineStallState())
+		if(idleSettled(ins, cyc) && idleLoopInPlace())
 		{
-			const uint64_t dIns = ins - m_idle.instructions, dCyc = cyc - m_idle.cycles;
-			if(m_idle.stable && dIns == m_idle.dInstructions && dCyc == m_idle.dCycles && dIns && dCyc && idleLoopInPlace())
+			// Combine the cycle limits before dividing. With a new CRA the block crossing the next
+			// 1024-cycle boundary must still run, so that drainAudio sees it at that point. Otherwise
+			// drainAudio only collects, and doing it once after the skip is the same.
+			const bool newCra = m_periph.getEssi0().getCRA() != m_craSeen[0] || m_periph.getEssi1().getCRA() != m_craSeen[1];
+			const uint64_t stop = std::min({_target, m_nextIrqd, newCra ? (cyc | 0x3ff) : _target});
+			const uint64_t due = m_periph.getTargetClock();
+			const auto k = stop > cyc && due > ins ? std::min((stop - cyc) / g_idleCycles, (due - ins) / g_idleInstructions) : 0;
+			if(k)
+				m_dsp.fastForward(static_cast<dsp56k::TWord>(k * g_idleInstructions), static_cast<dsp56k::TWord>(k * g_idleCycles));
+			if(idleTicks(stop) || k)
 			{
-				// Combine the cycle limits before dividing. The block crossing the
-				// next 1024-cycle boundary must still run so drainAudio sees it.
-				const uint64_t stop = std::min({_target, m_nextIrqd, cyc | 0x3ff});
-				const uint64_t due = m_periph.getTargetClock();
-				const auto k = stop > cyc && due > ins ? std::min((stop - cyc) / dCyc, (due - ins) / dIns) : 0;
-				if(k)
-					m_dsp.fastForward(static_cast<dsp56k::TWord>(k * dIns), static_cast<dsp56k::TWord>(k * dCyc));
-				if(idleTicks(stop) || k)
-				{
-					m_idle.instructions = m_dsp.getInstructionCounter();
-					m_idle.cycles = m_dsp.getCycles();
-					++m_idleSkips;
-					return true;
-				}
+				m_idle.instructions = m_dsp.getInstructionCounter();
+				m_idle.cycles = m_dsp.getCycles();
+				++m_idleSkips;
+				if((cyc ^ m_idle.cycles) >> 10)
+					drainAudio();
+				return true;
 			}
-			m_idle.dInstructions = dIns;
-			m_idle.dCycles = dCyc;
-			m_idle.stable = true;
-		}
-		else
-		{
-			m_idle.stable = false;
-			std::memcpy(&m_idle.regs, &regs, sizeof(regs));
-			m_idle.pipeline = m_dsp.getPipelineStallState();
 		}
 		m_idle.instructions = ins;
 		m_idle.cycles = cyc;
+		m_idle.pipeline = m_dsp.getPipelineStallState();
 		m_idle.valid = true;
 		return false;
+	}
+
+	// Whether the iteration that ends here was a whole one that nothing interrupted (an interrupt would add to its cost)
+	// and the next one would leave every register as it is: r3, r4 and a hold what it would read now, HF0 has not been
+	// written since (that clears valid), and b and the condition codes depend on nothing else. What the pipeline has
+	// pending decides the next cycles, so it must be the state that an iteration has been seen to start and end with.
+	bool Dsp::idleSettled(const uint64_t _instructions, const uint64_t _cycles)
+	{
+		if(!m_idle.valid || _instructions - m_idle.instructions != g_idleInstructions || _cycles - m_idle.cycles != g_idleCycles)
+			return false;
+		const auto pipeline = m_dsp.getPipelineStallState();
+		if(pipeline == m_idle.pipeline)
+		{
+			m_idle.loopPipeline = pipeline;
+			m_idle.loopPipelineKnown = true;
+		}
+		else if(!m_idle.loopPipelineKnown || pipeline != m_idle.loopPipeline)
+			return false;
+		const auto& regs = m_dsp.regs();
+		const auto& dma = m_periph.getDMA();
+		const uint64_t passes = m_memory.getMemAreaPtr(dsp56k::MemArea_X)[1];
+		return passes <= 3 && static_cast<uint64_t>(regs.a.var) == passes << 32
+			&& static_cast<uint32_t>(regs.r[3].var) == dma.getDOR(1)
+			&& static_cast<uint32_t>(regs.r[4].var) == dma.getDCO(1);
 	}
 
 	// skipIdle, on through the ticks of the ESSI clock that serve no word (EsxiClock::emptyTicks), six of nine per sample on
@@ -447,10 +454,8 @@ namespace g1
 	{
 		// The instructions and cycles before the loop's reads of HSR, DOR1 and DCO1, and those of the whole iteration
 		struct Point { dsp56k::TWord instructions, cycles; };
-		static constexpr std::array<Point, 4> points = {{{0, 0}, {1, 5}, {2, 6}, {6, 13}}};
+		static constexpr std::array<Point, 4> points = {{{0, 0}, {1, 5}, {2, 6}, {g_idleInstructions, g_idleCycles}}};
 		constexpr uint64_t dIns = points.back().instructions, dCyc = points.back().cycles;
-		if(m_idle.dInstructions != dIns || m_idle.dCycles != dCyc)
-			return false;
 		// With a heavy patch there is mostly nothing to gain: find out first
 		const auto& clock = m_periph.getEssiClock();
 		if(m_dsp.getCycles() + dCyc > _stop || !clock.emptyTicks(dCyc))

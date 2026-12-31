@@ -116,6 +116,33 @@ references outside the repository (they depend on the ROM) in
 The obsolete 1.25–1.44× table from the per-instruction host-clock version has been removed;
 it was not a valid speed baseline.
 
+## The 68k and the DSP idle loop — 2026-12-31
+
+Would a JIT for the 68k (interpreted by Musashi) pay? Measured with `perf` on the Micro, where everything runs on one thread. In
+points (% of one core per emulated second) the 68k took 8.8-8.9: 4.0 interpreting, 1.5 fetching and accessing memory, 3.3 serving
+peripherals. Most of the last two goes without a JIT, so there is none.
+
+What was done instead, all of it exact:
+
+- **Peripherals when due** (`cmake/Mc68k.cmake`, `g1Lib/g1mc.cpp`): each one says how many cycles are left to its next event, and
+  is served once with the cycles summed. Any access outside ROM and RAM serves them first.
+- **Direct ROM and RAM access, in batches**: callers use `Microcontroller::execUntil` in a loop; `exec()` is still one instruction.
+- **`Dsp::skipIdle` remembers the loop** across catch-ups and the 1024-cycle boundaries, and needs one iteration, not two.
+
+Real time, % of one core, two interleaved runs each. The Regular is the sum of its five threads:
+
+| Case | Before | After |
+|---|---:|---:|
+| Micro, SimpleOSC | 22.8 | 18.1 |
+| Micro, DungeonDub | 25.9 | 21.8 |
+| Regular, SimpleOSC | 77.4 | 68.4 |
+| Regular, DungeonDub | 97.4 | 93.7 |
+
+`G1_STEP=1` makes `g1patchtest` run the 68k one instruction at a time, as the reference to compare with. `G1_PERFCTL=fifo` limits
+`perf record --control` to the measured part. What is left is spread thin; the next largest piece is the ESSI clock's ticks.
+
+---
+
 ## Cycle-profile diagnostic and timing audit — 2026-09-28 (item 2)
 
 ```sh

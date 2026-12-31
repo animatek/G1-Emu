@@ -739,7 +739,7 @@ namespace g1app
 				logEvent(msg);
 			}
 			while(mc.ucCycles() < target && mc.ucCycles() < limit)
-				mc.exec();
+				mc.execUntil(std::min(target, limit));
 			if(!osUp)
 			{
 				SynthSettings s;

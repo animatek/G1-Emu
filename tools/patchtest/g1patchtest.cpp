@@ -139,8 +139,15 @@ namespace
 	{
 		const auto end = _mc.ucCycles() + _ucCycles;
 		const bool watching = std::getenv("G1_WATCH_PC") != nullptr;
+		static const bool stepping = std::getenv("G1_STEP") != nullptr;
 		while(_mc.ucCycles() < end)
 		{
+			// G1_STEP=1: the peripherals after every instruction, the reference for execUntil
+			if(!watching && !stepping)
+			{
+				_mc.execUntil(end);
+				continue;
+			}
 			_mc.exec();
 			if(watching)
 				watchPc(_mc);
@@ -1281,7 +1288,7 @@ int main(int argc, char** argv)
 			const auto target = base + static_cast<uint64_t>(elapsed * g1::g_ucClock);
 			const auto limit = mc.ucCycles() + g1::g_ucClock / 500;
 			while(mc.ucCycles() < target && mc.ucCycles() < limit)
-				mc.exec();
+				mc.execUntil(std::min(target, limit));
 			std::vector<uint8_t> drop;
 			takeTx(mc, drop);
 			if(mc.ucCycles() >= target)
@@ -1323,6 +1330,18 @@ int main(int argc, char** argv)
 		}
 	if(cycleProfile >= 0)
 		mc.getDsp(cycleProfile).startCycleProfile();
+	// G1_PERFCTL=fifo: tells `perf record -D -1 --control fifo:...` to sample only the measured run.
+	auto perfCtl = [](const char* _cmd)
+	{
+		if(const char* path = std::getenv("G1_PERFCTL"))
+			if(FILE* ctl = std::fopen(path, "w"))
+			{
+				std::fputs(_cmd, ctl);
+				std::fclose(ctl);
+				std::this_thread::sleep_for(std::chrono::milliseconds(100));
+			}
+	};
+	perfCtl("enable\n");
 	const auto benchStart = std::chrono::steady_clock::now();
 	if(const char* mcl = std::getenv("G1_MIDICLOCK"))
 	{
@@ -1446,6 +1465,8 @@ int main(int argc, char** argv)
 	}
 	else
 		run(mc, static_cast<uint64_t>(seconds * 1000) * g_ms);
+	const double benchWall = std::chrono::duration<double>(std::chrono::steady_clock::now() - benchStart).count();
+	perfCtl("disable\n");
 	capture = false;
 	// What the G1 sent out of its MIDI OUT meanwhile (a knob's CC, a Program Change...).
 	{
@@ -1458,7 +1479,7 @@ int main(int argc, char** argv)
 	}
 	if(bench)
 	{
-		const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - benchStart).count();
+		const double wall = benchWall;
 		const auto s = mc.benchStats();
 		const double scale = wall > 0 ? 1.0 / wall : 0.0;
 		std::printf("BENCH emulated_s=%.3f wall_s=%.6f realtime=%.3f periodic_barriers_s=%.1f host_port_barriers_s=%.1f cpu_ran_dsp_s=%.1f\n",

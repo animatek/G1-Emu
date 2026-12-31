@@ -149,6 +149,7 @@ namespace g1
 		template<bool Profile> void runUntilImpl(uint64_t _cycles);
 		bool skipIdle(uint64_t _target);
 		bool idleLoopInPlace();
+		bool idleSettled(uint64_t _instructions, uint64_t _cycles);
 		bool idleTicks(uint64_t _stop);
 		void drainAudio();
 		void codecTick();
@@ -189,10 +190,9 @@ namespace g1
 		// The OS's idle loop (skipIdle): the state at its first instruction, the last time round.
 		struct IdleState
 		{
-			bool valid = false, stable = false;
-			uint64_t instructions = 0, cycles = 0, dInstructions = 0, dCycles = 0;
-			dsp56k::DspRegs regs{};
-			uint32_t pipeline = 0;	// DSP::getPipelineStallState()
+			bool valid = false, loopPipelineKnown = false;
+			uint64_t instructions = 0, cycles = 0;
+			uint32_t pipeline = 0, loopPipeline = 0;	// DSP::getPipelineStallState()
 		};
 		IdleState m_idle;
 		bool m_idleSkip = true;	// G1_NO_IDLE_SKIP turns it off

@@ -101,7 +101,12 @@ namespace g1
 		explicit Microcontroller(const std::vector<uint8_t>& _rom, uint32_t _dspCount = g_regularDsps, bool _threaded = true);
 		~Microcontroller() override;
 
+		// One instruction, and the peripherals after it.
 		uint32_t exec() override;
+		// Instructions in a row, up to the first boundary at or past that cycle (ucCycles) or sooner: it
+		// comes back whenever a peripheral or a DSP was served, so call it in a loop. Exactly what exec()
+		// in that loop does, for much less: the peripherals are served only when one is due.
+		void execUntil(uint64_t _ucCycle);
 		uint16_t readImm16(uint32_t _addr) override;
 		uint16_t read16(uint32_t _addr) override;
 		uint8_t read8(uint32_t _addr) override;
@@ -197,6 +202,12 @@ namespace g1
 		void waitDsp(uint32_t _dsp);
 		void joinDsps();
 		void onPortE(uint8_t _value);
+		void runBatch(uint32_t _cycles);
+		void service(uint32_t _cycles);
+		void syncPeripherals();
+		uint64_t cyclesToEvent();
+		uint64_t pitPeriod() const;	// 0 = off
+		bool pcPortCanInterrupt();
 		void execPcPort();
 		void execPit(uint32_t _cycles);
 		void logUnknown(uint32_t _addr, bool _write, uint32_t _value);
@@ -349,6 +360,8 @@ namespace g1
 		std::array<uint16_t, 26> m_csReg{};	// CSPAR0, CSPAR1, CSBARBT, CSORBT, CSBAR0, CSOR0 ... CSBAR10, CSOR10
 		std::array<uint8_t, 8192> m_csMap{};	// per 2 KB block: 1 read even byte, 2 read odd byte, 4 read word, 8/16/32 the same written
 		bool m_csDirty = true;
+		// Diagnostics that look at every instruction or at every RAM access.
+		bool m_everyStep = m_hangCheck || m_spWordOn || !m_written.empty();
 		void csInit();
 		void csWrite(uint32_t _addr, uint32_t _val, bool _word);
 		void csRebuild();

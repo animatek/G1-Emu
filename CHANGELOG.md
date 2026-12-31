@@ -7,6 +7,15 @@ Older entries cite their commit by hand.
 
 ## 2026-12-31
 
+- [Perf] Claude: **the emulator takes less CPU, on the Micro about a fifth less**: the 68k's peripherals are served when they are
+  due instead of after every instruction, the 68k reads its memory directly and runs in batches (`Microcontroller::execUntil`),
+  and a DSP's idle loop is recognised after one iteration, also from one catch-up to the next. Asked for by Javier for AG1TEK.
+  - Real time, share of one core: Micro 22.8 to 18.1 % (SimpleOSC) and 25.9 to 21.8 % (DungeonDub); Regular, its five threads
+    together, 77.4 to 68.4 % and 97.4 to 93.7 %. A JIT for the 68k was measured and is not worth it now (`docs/performance-plan.md`).
+  - Checked on Linux: 29 `g1patchtest` cases on the Micro, the Regular and the Expanded, identical before and after in the WAV, in
+    the CPU's accesses to peripherals and DSPs (order, cycle, value) and in the DSPs' interrupts; two make no sound. The app and
+    the plugins build. `g1probetest` fails, as it did before. Not tried in AG1TEK or in a DAW. On `measure-68k`, not in `main` yet.
+
 - [Perf] Claude: **a DSP with little to do takes less CPU**: the skip over the OS's idle loop (`Dsp::skipIdle`) no longer stops at
   the ticks of the audio clock that serve no word, six of nine per sample on the Micro. Asked for by Javier for AG1TEK.
   - On a Ryzen 7 5700X: the Regular's four DSPs take 16-18 % less with SimpleOSC and FM303 and the same with WavetableSynth; AG1TEK

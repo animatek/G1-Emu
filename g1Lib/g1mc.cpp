@@ -100,6 +100,14 @@ namespace g1
 		// DUART bus: port E carries /CS, /RD, /WR and the register address.
 		getPortE().setWriteTXCallback([this](const mc68k::Port& _port) { onPortE(_port.read()); });
 		csInit();
+		if(!m_everyStep)
+		{
+			auto* core = getCpuState();
+			core->g1_mem = m_mem.get();
+			core->g1_mem_size = g_memSize;
+			core->g1_rom_size = g_romSize;
+			core->g1_watch = 0x1c5780;	// the patch IDs write8 counts
+		}
 		reset();	// reads the stack and the PC from the vectors at $0 and $4
 		if(const char* rp = std::getenv("G1_REGPOISON"))
 		{
@@ -224,12 +232,74 @@ namespace g1
 
 	uint32_t Microcontroller::exec()
 	{
-		const auto cycles = Mc68k::exec();
-		m_ucCycles += cycles;
+		const auto before = m_ucCycles;
+		runBatch(1);
+		return static_cast<uint32_t>(m_ucCycles - before);
+	}
+
+	void Microcontroller::execUntil(const uint64_t _ucCycle)
+	{
+		if(m_ucCycles < _ucCycle)
+			runBatch(m_everyStep ? 1 : static_cast<uint32_t>(std::min(_ucCycle - m_ucCycles, cyclesToEvent())));
+	}
+
+	// At least one instruction, then more until _cycles have gone by. No peripheral may be due before
+	// the last of them ends (cyclesToEvent), so serving them once with the sum is the same as after each.
+	void Microcontroller::runBatch(const uint32_t _cycles)
+	{
+		auto* core = getCpuState();
+		core->g1_ran = 0;
+		core->g1_limit = _cycles;
+		m68k_execute_batch(core);
+		const auto ran = core->g1_ran;
+		core->g1_ran = 0;
+		service(ran);
+	}
+
+	// Before the CPU touches anything but ROM and RAM: the peripherals as the previous instruction
+	// left them. The batch ends with this instruction, so they are served right after it too.
+	void Microcontroller::syncPeripherals()
+	{
+		auto* core = getCpuState();
+		const auto ran = core->g1_ran;
+		core->g1_ran = core->g1_limit = 0;
+		if(ran)
+			service(ran);
+	}
+
+	// How long until a peripheral has something to do, in CPU cycles; 0 = at the next instruction.
+	uint64_t Microcontroller::cyclesToEvent()
+	{
+		uint64_t cycles = std::min<uint64_t>(0x400 - (m_ucCycles & 0x3ff), m_nextSciSample - m_ucCycles);
+		cycles = std::min<uint64_t>(cycles, m_gpt.cyclesToEvent());
+		cycles = std::min<uint64_t>(cycles, m_sim.cyclesToEvent());
+		cycles = std::min<uint64_t>(cycles, m_qsm.cyclesToEvent());
+		if(const auto period = pitPeriod())
+			cycles = std::min(cycles, m_pitAccum < period ? period - m_pitAccum : 0);
+		if(m_pcPort.hasRx())
+		{
+			if(m_ucCycles < m_nextPcPortByte)
+				cycles = std::min(cycles, m_nextPcPortByte - m_ucCycles);
+			else if(pcPortCanInterrupt())
+				return 0;
+		}
+		for(uint32_t i = 0; i < m_dspCount; ++i)
+			if(m_hostPorts[i].execPending())
+				return 0;
+		return cycles;
+	}
+
+	void Microcontroller::service(const uint32_t _cycles)
+	{
+		m_cycles += _cycles;
+		m_gpt.exec(_cycles);
+		m_sim.exec(_cycles);
+		m_qsm.exec(_cycles);
+		m_ucCycles += _cycles;
 		// Only the ports with a DSP behind: the others never receive a word.
 		for(uint32_t i = 0; i < m_dspCount; ++i)
-			m_hostPorts[i].exec(cycles);
-		if((m_ucCycles & 0x3ff) < cycles)	// every ~1000 CPU cycles
+			m_hostPorts[i].exec(_cycles);
+		if((m_ucCycles & 0x3ff) < _cycles)	// every ~1000 CPU cycles
 		{
 			const auto pos = m_pcTrailPos.load(std::memory_order_relaxed);
 			m_pcTrail[pos].store(getPC(), std::memory_order_relaxed);
@@ -237,7 +307,7 @@ namespace g1
 			catchUpDsps();
 		}
 		execPcPort();
-		execPit(cycles);
+		execPit(_cycles);
 		if(m_hangCheck && !m_hangUpdate && (getSR() & 0x0700) == 0x0700)
 		{
 			const auto pc = getPC();
@@ -266,7 +336,6 @@ namespace g1
 			m_sci.process(1);
 			m_nextSciSample += g_ucCyclesPerSciSample;
 		}
-		return cycles;
 	}
 
 	// Falling edge of /RD or /WR with /CS active = access to a DUART register.
@@ -288,14 +357,16 @@ namespace g1
 	// The DUART's RxRDY goes to the PAI pin. The OS leaves PACNT at $FF with the overflow
 	// interrupt (PAOVI, TMSK2 bit 5) enabled: the first pulse fires it. The real 68331 does it
 	// in its GPT; Gearmulator's does not emulate the accumulator, so it is done here.
+	bool Microcontroller::pcPortCanInterrupt()
+	{
+		return (Mc68k::read8(0xfff921) & 0x20) && !(Mc68k::read8(0xfff923) & 0x20);
+	}
+
 	void Microcontroller::execPcPort()
 	{
-		if(m_ucCycles < m_nextPcPortByte || !m_pcPort.hasRx())
+		if(m_ucCycles < m_nextPcPortByte || !m_pcPort.hasRx() || !pcPortCanInterrupt())
 			return;
-		const auto tmsk2 = Mc68k::read8(0xfff921);
 		const auto tflg2 = Mc68k::read8(0xfff923);
-		if(!(tmsk2 & 0x20) || (tflg2 & 0x20))
-			return;
 		Mc68k::write8(0xfff90d, 0x00);						// PACNT overflows
 		Mc68k::write8(0xfff923, static_cast<uint8_t>(tflg2 | 0x20));	// PAOVF
 		getGPT().injectInterrupt(0xa);						// PAOV: the OS puts its handler at IVBA+$A
@@ -309,19 +380,26 @@ namespace g1
 	// ($1008A4, every 244 us): without it, its software timers never expire.
 	void Microcontroller::execPit(const uint32_t _cycles)
 	{
-		const uint32_t pitm = m_pitr & 0xff;
-		const uint32_t level = (m_picr >> 8) & 7;
-		if(!pitm || !level)
+		const auto period = pitPeriod();
+		if(!period)
 			return;
-		const uint64_t period = static_cast<uint64_t>(pitm) * 4 * ((m_pitr & 0x100) ? 512 : 1) * g_ucClock / 32768;
 		m_pitAccum += _cycles;
 		if(m_pitAccum < period)
 			return;
 		m_pitAccum -= period;
+		const uint32_t level = (m_picr >> 8) & 7;
 		const auto vector = static_cast<uint8_t>(m_picr & 0xff);
 		if(!hasPendingInterrupt(vector, static_cast<uint8_t>(level)))
 			injectInterrupt(vector, static_cast<uint8_t>(level));
 		++m_pitIrqs;
+	}
+
+	uint64_t Microcontroller::pitPeriod() const
+	{
+		const uint32_t pitm = m_pitr & 0xff;
+		if(!pitm || !((m_picr >> 8) & 7))
+			return 0;
+		return static_cast<uint64_t>(pitm) * 4 * ((m_pitr & 0x100) ? 512 : 1) * g_ucClock / 32768;
 	}
 
 	uint32_t Microcontroller::getSR() const
@@ -628,6 +706,7 @@ namespace g1
 			if(!m_written.empty()) checkUninit(addr, 2);
 			return mc68k::memoryOps::readU16(m_mem.get(), addr);
 		}
+		syncPeripherals();
 		if(isInternalPeripheral(addr))
 		{
 			if(addr == 0xfffc0e) ++m_sciDataReads;
@@ -657,6 +736,7 @@ namespace g1
 			if(!m_written.empty()) checkUninit(addr, 1);
 			return m_mem[addr];
 		}
+		syncPeripherals();
 		if(isInternalPeripheral(addr))
 		{
 			if(addr == 0xfffc0e || addr == 0xfffc0f) ++m_sciDataReads;
@@ -706,6 +786,7 @@ namespace g1
 			mc68k::memoryOps::writeU16(m_mem.get(), addr, _val);
 			return;
 		}
+		syncPeripherals();
 		if(isInternalPeripheral(addr))
 		{
 			if(addr == 0xfffc0e) ++m_sciDataWrites;
@@ -811,6 +892,7 @@ namespace g1
 				m_patchGeneration[(addr & 0x20u) != 0][addr & 3].fetch_add(1, std::memory_order_release);
 			return;
 		}
+		syncPeripherals();
 		if(isInternalPeripheral(addr))
 		{
 			if(addr == 0xfffc0e || addr == 0xfffc0f) ++m_sciDataWrites;
