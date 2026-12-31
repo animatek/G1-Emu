@@ -11,9 +11,7 @@ Hard rules:
 - ROMs never go into Git nor into a release (`Roms/` is ignored).
 - Do not modify `~/src/gearmulator-md-mm` nor `~/src/dsp56300-upstream` (third-party clones,
   GPLv3): they are linked from here. Core fixes go in `cmake/Dsp56300.cmake` / `cmake/Mc68k.cmake`.
-- **Every change that goes into the repo gets its line in `CHANGELOG.md`, in the same commit.**
-  No exceptions. Newest first, with who did it, what changes and the real verification; mark
-  "local change, not committed" if there is no commit yet.
-- In the maintainer's workspace it also goes into the global `/mnt/SPEED/CODE/CHANGELOG.md` (a link
-  to an Obsidian note: edit its target, never replace it), dated in Madrid time.
-- **Write entries with `cambios apuntar "<project>" "<what changed, verification, commit>" -a <agent>`**, not by editing the file: it files them under the date and project without rewriting anything or breaking the symlink (`cambios proyectos` lists the names; if the link is already broken, `cambios reparar`). Never `sed -i`, `>` or a whole-file write on it: that is how the symlink broke three times.
+- **Changelog:** one sentence per change a user would notice, in the same commit; the why and the checks go in the
+  commit message (`CLAUDE.md`, "Changelog rule").
+- In the maintainer's workspace, one line in the shared log when the work is finished (in Spanish):
+  `cambios apuntar "G1-Emu" "<what changed, verification, commit>" -a <agent>`. Never edit that file by hand.

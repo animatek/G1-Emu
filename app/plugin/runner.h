@@ -146,7 +146,13 @@ namespace g1app
 
 		// Held by the worker while it emulates: whoever wants to read the G1's state from
 		// another thread (the flash, to save it) takes it for as long as it reads.
-		std::unique_lock<std::mutex> lockEngine() { return std::unique_lock<std::mutex>(m_engineMutex); }
+		std::unique_lock<std::mutex> lockEngine()
+		{
+			++m_engineWaiters;	// the worker lets this thread in before its next slice
+			std::unique_lock<std::mutex> lock(m_engineMutex);
+			--m_engineWaiters;
+			return lock;
+		}
 
 		HostStats stats();
 
@@ -212,7 +218,9 @@ namespace g1app
 		std::atomic<bool> m_raceEnded{false};	// for the audio thread: drop those and forgive m_debt
 
 		std::mutex m_engineMutex;
+		std::atomic<uint32_t> m_engineWaiters{0};	// threads in lockEngine(), not in yet
 		std::thread m_thread;
+		bool m_spareThreads = false;	// a Regular on threads: two DSP threads may do (run())
 		std::atomic<bool> m_quit{false};
 
 		std::mutex m_statsMutex;

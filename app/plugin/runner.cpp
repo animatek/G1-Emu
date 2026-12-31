@@ -39,6 +39,9 @@ namespace g1app
 			return std::max<size_t>(_maxBlock, 32) + static_cast<size_t>(std::lround(_rate * marginMs / 1000.0));
 		}
 
+		// The Regulars on threads in this process, one runner each (m_spareThreads).
+		std::atomic<uint32_t> g_threadedRegulars{0};
+
 		// G1_PLUGIN_WAIT=0: a block called ahead of real time never waits for the worker (#86, to compare).
 		const bool g_waitWhenEarly = [] { const char* v = std::getenv("G1_PLUGIN_WAIT"); return !(v && *v == '0'); }();
 	}
@@ -78,6 +81,9 @@ namespace g1app
 		m_stats.midi = "the DAW track";
 		g1app::logEvent(std::string("runner start: ") + buf + "\n  " + systemSummary(mc.threaded()));
 
+		m_spareThreads = mc.threaded() && mc.dspCount() == g1::g_regularDsps;
+		if(m_spareThreads)
+			++g_threadedRegulars;
 		m_thread = std::thread([this] { run(); });
 	}
 
@@ -85,6 +91,8 @@ namespace g1app
 	{
 		m_quit = true;
 		m_thread.join();
+		if(m_spareThreads)
+			--g_threadedRegulars;
 		// What the host sent in its last blocks and is still queued: the G1 goes on in the next runner, where
 		// a key would stay down if its note-off were lost. Not the notes themselves, which would sound then.
 		for(; const auto* e = m_events.front(); m_events.pop())
@@ -104,6 +112,7 @@ namespace g1app
 		mc.outputDsp().setBlockCallback({});
 		mc.getDsp(0).setInputProvider({});
 		mc.setIdle(false);
+		mc.setDspThreads(g1::g_maxDsps);
 	}
 
 	size_t Runner::inputLatency() const
@@ -343,6 +352,7 @@ namespace g1app
 		const bool fastBoot = [] { const char* v = std::getenv("G1_FAST_BOOT"); return !(v && *v == '0'); }();
 		bool osUp = !m_settings, raced = false;
 		uint64_t skew = 0;
+		auto allThreadsUntil = clock::now() + std::chrono::seconds(2);
 
 		while(!m_quit.load(std::memory_order_acquire))
 		{
@@ -368,6 +378,28 @@ namespace g1app
 			skew -= m_forgiven.exchange(0, std::memory_order_relaxed);	// wraps too, as it is meant to
 			const uint64_t target = racing ? UINT64_MAX : m_consumed.load(std::memory_order_acquire) + m_ahead + skew;
 			uint64_t produced = m_bridge.produced();
+
+			// Several Regulars in one DAW: five spinning threads each fill the cores and slow each other
+			// down (two took 3.5 cores and take 2.4). While the worker keeps up, two DSP threads do; once it
+			// has used half its margin over the host's largest block, it runs on all of them for a while.
+			if(m_spareThreads)
+			{
+				if(racing || g_threadedRegulars.load(std::memory_order_relaxed) < 2
+					|| (target > produced && target - produced > (m_maxBlock + m_ahead) / 2))
+					allThreadsUntil = t0 + std::chrono::seconds(2);
+				mc.setDspThreads(t0 < allThreadsUntil ? g1::g_maxDsps : 2);
+			}
+
+			// Whoever waits for the engine goes first. The mutex gives no turns: with no rest between slices
+			// (racing, or a machine that cannot keep up) this thread took it back each time before the host's
+			// main thread woke up, for seconds, or for good when that thread was the one to end the race.
+			for(uint32_t i = 0; m_engineWaiters.load() > 0; ++i)
+			{
+				if(i < 200)
+					std::this_thread::yield();
+				else
+					g1::preciseSleep(std::chrono::microseconds(50));
+			}
 
 			// The events whose frame has come. An event is queued for consumed + latency + offset,
 			// and the worker never gets past consumed + ahead plus one sync, which is less: so no

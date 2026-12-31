@@ -80,4 +80,29 @@ Mark each line pass / fail / not tried. On every failure: write the time, then c
 
 ## Results
 
-(none yet)
+### 2026-12-30: REAPER 7.84, alpha.33 and a build of `main` with the two fixes below
+
+Windows 11 build 26300, Ryzen 7 5700X, REAPER's own settings, every G1-Emu on a scratch `APPDATA`. Driven by
+scripts, not by hand; the master was muted, so levels are what REAPER and the log measured. Animatek NME 0.30.0.
+
+| Step | Result |
+| --- | --- |
+| 1 Scan | pass: G1-Emu, G1-Emu FX and G1-Emu Micro, VST3 (the first also as CLAP) |
+| 2 Sound | pass: Test MIDI at -53.8 dBFS in the VST3 |
+| 3 Editor | pass: NME on the direct link, on the instrument and on FX |
+| 4 Uploads | from NME: rejected now and then with code 6 (#81), see below. Edits live in G1-Emu FX (57 adds, moves and deletes): no error, the sound kept on (#85). The Presets page: not tried |
+| 5 Store | pass with `g1vst3check --store-close`; the Micro not tried |
+| 6 Host stress | buffer change: pass with `g1vst3check --buffer-change` |
+| 7 Projects | opening one could freeze REAPER, see below; slots and settings pass with `g1vst3check --slots` and `--settings` |
+| 8 Two instances | pass, and three. A second Micro added while the first plays does not silence it (#102) |
+| 9 Soak | not in a host: ten minutes of `g1runnertest --instances 3` with WavetableSynth: 0 dropouts, 4.3 cores |
+| 10 Standalone | NME connects and uploads; the Clavia editor not tried |
+
+- **REAPER froze on opening a project.** The main thread waited for good for the engine's lock, which the worker
+  never left free while it raced. Seen in 5 of 27 runs with a build of `main` and in none of 19 with alpha.33, but
+  the new check in `g1runnertest` ("state while racing") fails every time on alpha.33's runner too. Fixed: none in 24.
+- **NME's uploads rejected with code 6 (#81).** NME gives a G1-Emu with the factory name one of its own, and sent
+  it without waiting for an upload to end: between two packets, the OS drops the patch. The fix is in NME
+  (`ConnectionManager::sendSynthSettings`).
+- `g1vst3check` on G1-Emu Micro fails with this PC's Micro banks, on alpha.33 as well: positions 1 and 2 are empty.
+- Not tried: Cubase (not installed), Ableton Live, Bitwig, the backend with Windows MIDI Services.

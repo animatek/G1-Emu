@@ -129,7 +129,11 @@ namespace g1
 		// spun on twice the cores and dropped out (8 cores here, the CPU's thread making nine).
 		m_workerCount = std::min(m_dspCount, g_regularDsps);
 		if(const char* t = std::getenv("G1_DSP_THREADS"))
+		{
 			m_workerCount = std::clamp<uint32_t>(static_cast<uint32_t>(std::atoi(t)), 1, m_dspCount);
+			m_fixedWorkers = true;
+		}
+		m_activeWorkers = m_workerCount;
 		if(m_threaded)
 			for(uint32_t i = 0; i < m_workerCount; ++i)
 				m_workers.emplace_back([this, i] { workerLoop(i); });
@@ -142,9 +146,22 @@ namespace g1
 		{
 			std::lock_guard lock(m_wakeMutex);
 			m_wake.notify_all();
+			m_parked.notify_all();
 		}
 		for(auto& t : m_workers)
 			t.join();
+	}
+
+	void Microcontroller::setDspThreads(const uint32_t _count)
+	{
+		const auto count = std::clamp<uint32_t>(_count, 1, std::max<uint32_t>(m_workerCount, 1));
+		if(m_fixedWorkers || count == m_activeWorkers.load(std::memory_order_relaxed))
+			return;
+		// While the number changes two threads may take the same DSP for its own, or a DSP none: the
+		// job's claim lets only one run it, and the CPU runs what nobody took (waitDsp).
+		std::lock_guard lock(m_wakeMutex);
+		m_activeWorkers = count;
+		m_parked.notify_all();
 	}
 
 	void Microcontroller::workerLoop(const uint32_t _worker)
@@ -155,11 +172,18 @@ namespace g1
 		// #81, #85), or Apple Silicon keeps this thread on the efficiency cores while the host looks idle.
 		// A no-op elsewhere, and while nothing set one (the standalone, the tools).
 		dsp56k::AudioWorkgroup::Member workgroup;
-		for(uint32_t dsp = _worker; ; dsp = dsp + m_workerCount < m_dspCount ? dsp + m_workerCount : _worker)
+		for(uint32_t dsp = _worker; ;)
 		{
+			if(_worker >= m_activeWorkers.load(std::memory_order_relaxed))
+			{
+				std::unique_lock lock(m_wakeMutex);
+				m_parked.wait(lock, [&] { return _worker < m_activeWorkers || m_quitWorkers; });
+				dsp = _worker;
+			}
 			workgroup.update();	// one relaxed load unless the workgroup changed
-			auto& job = m_jobs[dsp];
-			auto& seen = seenBy[dsp];
+			const auto current = dsp;
+			auto& job = m_jobs[current];
+			auto& seen = seenBy[current];
 			std::chrono::steady_clock::time_point waitStart;
 			if(m_benchEnabled)
 				waitStart = std::chrono::steady_clock::now();
@@ -181,19 +205,21 @@ namespace g1
 				--m_sleepers;
 			}
 			if(m_benchEnabled)
-				m_threadWaitingNs[dsp].fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - waitStart).count()), std::memory_order_relaxed);
+				m_threadWaitingNs[current].fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - waitStart).count()), std::memory_order_relaxed);
 			if(m_quitWorkers)
 				return;
 			const auto ticket = job.observe();
 			seen = DspJob::generation(ticket);
+			const auto step = m_activeWorkers.load(std::memory_order_relaxed);
+			dsp = dsp + step < m_dspCount ? dsp + step : _worker;
 			std::chrono::steady_clock::time_point busyStart;
 			if(m_benchEnabled)
 				busyStart = std::chrono::steady_clock::now();
 			if(!job.claim(ticket))
 				continue;
-			m_dsps[dsp]->catchUp(job.target, false);
+			m_dsps[current]->catchUp(job.target, false);
 			if(m_benchEnabled)
-				m_threadBusyNs[dsp].fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - busyStart).count()), std::memory_order_relaxed);
+				m_threadBusyNs[current].fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - busyStart).count()), std::memory_order_relaxed);
 			job.complete(ticket);
 		}
 	}
